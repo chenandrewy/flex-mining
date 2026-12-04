@@ -18,9 +18,13 @@ Date: 2026-11-19. Branch: `MPTradingActivity`. Status: implemented, not yet run 
   and sets ratios above one (0.02% of observations) to missing.
 - **Minimum leg size for published signals.** Months with fewer than
   `minNumStocks / 2 = 10` stocks in either decile leg are dropped.
-- **CZ signal file.** `find_cz_signal_file()` uses the first that exists of
-  `$TRADING_ACTIVITY_CZ_SIGNALS`, the TimeFE module's processed
-  `signed_predictors_all_wide-2024_10.parquet`, or the raw `signed_predictors_dl_wide-2024_10.parquet`.
+- **CZ signal file (2026-12-04, after merging `main`).** `1_Download_and_Clean.R` downloads
+  the signed firm-level file whole to `../Data/Raw/CZSignals.parquet` (one request, 1.8 GB).
+  `openap$dl_signal()` for all kept predictors was tried first and fails with HTTP 429:
+  it needs about 4,000 range requests for 198 of the file's 211 columns. 2a and 3f read
+  single columns from the parquet; `find_cz_signal_file()` is gone.
+- **Branch.** `main` (PR #25: Hugging Face downloads, `helpers/driver.R`) was merged into
+  `MPTradingActivity`; the drivers and S3c/S3d/3f use `require_files()` / `run_script()`.
 
 Tested: 2a on the two-signal shortlist under a test output name (parallel workers; leg sizes
 and months in `TradingActivity.RDS` equal those in `LongShort.RData`); 3f on that output with

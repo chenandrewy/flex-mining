@@ -17,30 +17,11 @@ next_yyyymm <- function(x) {
   as.integer(ifelse(x %% 100 == 12, x + 89L, x + 1L))
 }
 
-# The Chen-Zimmermann firm-level signed predictors (release 2024_10): a parquet
-# file or dataset with permno, yyyymm, and one column per signal.
-find_cz_signal_file <- function() {
-  candidates <- c(
-    Sys.getenv("TRADING_ACTIVITY_CZ_SIGNALS", unset = NA_character_),
-    # written by Appendices/TimeFERobustness/download.R
-    "../Data/Processed/TimeFERobustness/opensourceap/signed_predictors_all_wide-2024_10.parquet",
-    "../Data/Raw/TimeFERobustness/opensourceap/signed_predictors_dl_wide-2024_10.parquet"
-  )
-  found <- candidates[!is.na(candidates) & file.exists(candidates)]
-  if (length(found) == 0L) {
-    stop(
-      "No Chen-Zimmermann firm-level signal file found. Run ",
-      "Appendices/TimeFERobustness/download.R or set TRADING_ACTIVITY_CZ_SIGNALS."
-    )
-  }
-  found[1]
-}
-
 # Stock-month trading-activity traits.
 #
 #' @param crsp_path CRSP monthly file written by 1_Download_and_Clean.R.
-#' @param cz_signal_path Chen-Zimmermann signal file, the source of short
-#'   interest.
+#' @param cz_signal_path Chen-Zimmermann firm-level signed signals written by
+#'   1_Download_and_Clean.R, the source of short interest.
 #' @return data.table keyed by permno, yyyymm with
 #'   ret       monthly return in percent (no delisting adjustment)
 #'   var       squared monthly return (return as a fraction)
@@ -52,7 +33,7 @@ find_cz_signal_file <- function() {
 #'   dolvol    vol times the absolute month-end price
 #'   shortint  shares shorted over shares outstanding (missing if above one)
 load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
-                              cz_signal_path = find_cz_signal_file()) {
+                              cz_signal_path = "../Data/Raw/CZSignals.parquet") {
   traits <- data.table::as.data.table(readRDS(crsp_path))[, .(
     permno = as.integer(permno),
     yyyymm = yearmon_to_yyyymm(yearm),
@@ -70,13 +51,10 @@ load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
   # predicts a high return, and it divides shares shorted by shares outstanding
   # in millions. ShortInterest is therefore -1e6 times the short interest
   # ratio.
-  short_interest <- data.table::as.data.table(
-    arrow::open_dataset(cz_signal_path) |>
-      dplyr::select(permno, yyyymm, ShortInterest) |>
-      dplyr::filter(!is.na(ShortInterest)) |>
-      dplyr::collect()
-  )
-  short_interest <- short_interest[, .(
+  short_interest <- data.table::setDT(arrow::read_parquet(
+    cz_signal_path, col_select = c("permno", "yyyymm", "ShortInterest")
+  ))
+  short_interest <- short_interest[!is.na(ShortInterest), .(
     permno = as.integer(permno),
     yyyymm = as.integer(yyyymm),
     shortint = -ShortInterest / 1e6

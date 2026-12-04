@@ -14,9 +14,9 @@ rm(list = ls())
 source("0_Environment.R")
 
 panel_path <- "../Data/Processed/trading_activity_panel.RDS"
-if (!file.exists(panel_path)) {
-  stop("Missing ", panel_path, ". Run 3f_PrepTradingActivity.R first.")
-}
+require_files(
+  panel_path, "trading-activity panel", "Run 3f_PrepTradingActivity.R first."
+)
 activity <- readRDS(panel_path)
 
 # Outcomes in table order. As in McLean and Pontiff, the three log outcomes

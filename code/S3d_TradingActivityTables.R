@@ -16,10 +16,10 @@ output_dir <- Sys.getenv("MP_TABLE_OUTPUT_DIR", unset = "../Results")
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
 cache_path <- "../Data/Processed/trading_activity_models.RDS"
-if (!file.exists(cache_path)) {
-  stop("Missing trading-activity model cache: ", cache_path,
-       ". Run S3c_TradingActivityModels.R first.")
-}
+require_files(
+  cache_path, "trading-activity model cache",
+  "Run S3c_TradingActivityModels.R first."
+)
 cache <- readRDS(cache_path)
 outcome_names <- c("log_var", "log_vol", "log_dolvol", "si")
 stopifnot(

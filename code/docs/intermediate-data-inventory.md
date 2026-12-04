@@ -18,6 +18,12 @@ directory currently contains 27 files totaling 0.84 GB (0.78 GiB).
 | TextAnalysis.csv                          | <1 MB | External / historical      | No live source reference     |
 ```
 
+`1_Download_and_Clean.R` also downloads `../Data/Raw/CZSignals.parquet` (1.8 GB):
+the Chen-Zimmermann firm-level signed signals (`permno`, `yyyymm`, one column
+per signal). `2a` reads its short
+interest column and `3f_PrepTradingActivity.R` reads one predictor column at a
+time.
+
 The two text-analysis CSVs are historical and have no live consumer. The
 retired text-analysis scripts and their tracked inputs were removed from the
 active pipeline.

@@ -4,8 +4,7 @@
 #   working directory; it can also be run directly with Rscript.
 # Inputs:  cleaned Compustat and CRSP files (../Data/Raw). Valid-denominator
 #          metadata is derived in memory here (see derive_valid_denoms).
-#          Chen-Zimmermann firm-level signals, for short interest (see
-#          find_cz_signal_file in helpers/trading_activity.R).
+#          ../Data/Raw/CZSignals.parquet, for short interest.
 # Outputs: ../Data/Processed/<dataVersion> LongShort.RData
 #          ../Data/Processed/<dataVersion> TradingActivity.RDS (trading activity
 #          of the stocks in each signal's extreme portfolios, by month)

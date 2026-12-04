@@ -162,6 +162,17 @@ czret2 = czret2 %>%
 saveRDS(czsum, '../Data/Processed/czsum_allpredictors.RDS')
 saveRDS(czret2, '../Data/Processed/czret_keeponly.RDS')
 
+## Firm-level signals ====
+
+# Signed firm-level predictors (permno, yyyymm, one column per signal), for
+# short interest (a trading-activity outcome) and for rebuilding the published
+# predictors' extreme portfolios in 3f_PrepTradingActivity.R. The file is
+# fetched whole (1.8 GB): nearly every column is needed, and asking
+# openap$dl_signal for that many columns runs into Hugging Face's rate limit.
+options(timeout = max(3600, getOption('timeout')))
+download.file(openap$get_url('firm_char'), '../Data/Raw/CZSignals.parquet'
+              , mode = 'wb')
+
 # CRSP -----------------------------------------------------------
 
 # Follows in part: https://wrds-www.wharton.upenn.edu/pages/support/research-wrds/macros/wrds-macro-crspmerge/

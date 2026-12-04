@@ -6,8 +6,8 @@
 #
 # How to run: normally run through 3_Precompute.R (after 3a) from code/.
 # Inputs:  ../Data/Processed/raw_dm_benchmarks.RDS and matched_uncorr_pairs.RDS
-#          (3a), the versioned TradingActivity.RDS (2a), ../Data/Raw/crspm.RData,
-#          and the Chen-Zimmermann firm-level signals (see find_cz_signal_file)
+#          (3a), the versioned TradingActivity.RDS (2a), and
+#          ../Data/Raw/{crspm.RData,CZSignals.parquet} (1_Download_and_Clean.R)
 # Outputs: ../Data/Processed/trading_activity_panel.RDS
 #
 # The mined signals' measures come from 2a, which computes them while it ranks
@@ -21,6 +21,17 @@ source("0_Environment.R")
 source("helpers/trading_activity.R")
 
 trait_columns <- c("log_var", "log_vol", "log_dolvol", "si")
+
+cz_signal_path <- "../Data/Raw/CZSignals.parquet"
+mined_activity_path <- paste0(
+  "../Data/Processed/", globalSettings$universe$dataVersion, " TradingActivity.RDS"
+)
+require_files(
+  c("../Data/Processed/raw_dm_benchmarks.RDS",
+    "../Data/Processed/matched_uncorr_pairs.RDS",
+    mined_activity_path, "../Data/Raw/crspm.RData", cz_signal_path),
+  "trading-activity"
+)
 
 benchmark <- readRDS("../Data/Processed/raw_dm_benchmarks.RDS")
 matched_pairs <- readRDS("../Data/Processed/matched_uncorr_pairs.RDS")
@@ -40,11 +51,10 @@ pubnames <- sort(unique(panel$pubname))
 # Published predictors -------------------------------------------------------
 # Signals observed in month t form the portfolio held in month t + 1.
 
-cz_signal_path <- find_cz_signal_file()
-traits <- load_stock_traits(cz_signal_path = cz_signal_path)
-cz_signals <- arrow::open_dataset(cz_signal_path)
+cz_signal_names <- names(arrow::open_dataset(cz_signal_path))
+traits <- load_stock_traits()
 
-# Not in the bulk Chen-Zimmermann download; signed like the others.
+# Not in CZSignals.parquet; signed like the others.
 crsp_signals <- as.data.table(readRDS("../Data/Raw/crspm.RData"))[, .(
   permno = as.integer(permno),
   yyyymm = yearmon_to_yyyymm(yearm),
@@ -60,12 +70,11 @@ crsp_signals <- as.data.table(readRDS("../Data/Raw/crspm.RData"))[, .(
 min_stocks_per_leg <- globalSettings$benchmark$gates$minNumStocks / 2
 
 published_activity <- rbindlist(lapply(pubnames, function(pubname) {
-  if (pubname %in% names(cz_signals)) {
-    x <- as.data.table(
-      cz_signals |>
-        dplyr::select(permno, yyyymm, signal = dplyr::all_of(pubname)) |>
-        dplyr::collect()
-    )
+  if (pubname %in% cz_signal_names) {
+    x <- setDT(arrow::read_parquet(
+      cz_signal_path, col_select = c("permno", "yyyymm", all_of(pubname))
+    ))
+    setnames(x, pubname, "signal")
   } else if (pubname %in% names(crsp_signals)) {
     x <- crsp_signals[, .(permno, yyyymm, signal = get(pubname))]
   } else {
@@ -93,9 +102,7 @@ cat(
 # its legs: that flips the short-minus-long short interest and leaves the
 # either-leg averages unchanged.
 
-mined_activity <- readRDS(paste0(
-  "../Data/Processed/", globalSettings$universe$dataVersion, " TradingActivity.RDS"
-))[signalid %in% matched_pairs$matched_name]
+mined_activity <- readRDS(mined_activity_path)[signalid %in% matched_pairs$matched_name]
 matched_activity <- merge(
   matched_pairs[, .(pubname, signalid = as.integer(matched_name), sign)],
   mined_activity,
@@ -130,7 +137,6 @@ setorder(panel, pubname, calendarDate)
 saveRDS(
   list(
     metadata = list(
-      cz_signal_path = cz_signal_path,
       pair_fingerprint_sha256 = benchmark$metadata$matched$pair_fingerprint_sha256,
       portnum = globalSettings$universe$portnum,
       published_min_stocks_per_leg = min_stocks_per_leg,
