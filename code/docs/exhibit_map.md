@@ -10,9 +10,9 @@ Run all commands from `code/`. `MAIN.R` runs the enabled stages as separate
 
 | Driver | Children | Purpose |
 | --- | --- | --- |
-| `3_Precompute.R` | `3a`, `3b`, `3c`, `3d_DMCorrelationsPCA.R`, `3e_DMSpanPCA.R` | Build reusable caches. The two PCA scripts run last in separate processes. |
+| `3_Precompute.R` | `3a`, `3b`, `3c`, `3d_DMCorrelationsPCA.R`, `3e_DMSpanPCA.R`, `3f_PrepTradingActivity.R` | Build reusable caches. The two PCA scripts run in separate processes; `3f` assembles the trading-activity panel and runs last. |
 | `S2_ResearchVsDataMining.R` | `S2a`, `S2b`, `S2c_DMCorrelationsPCATables.R`, `S2d`, `S2e` | Introduction and Section 2. |
-| `S3_Learning.R` | `S3a`, `S3b` | Section 3 regressions. |
+| `S3_Learning.R` | `S3a`, `S3b`, `S3c`, `S3d` | Section 3 return regressions (`S3a`, `S3b`) and trading-activity regressions (`S3c`, `S3d`). |
 | `S4_Quality.R` | `S4a_ByJournal.R`, `S4b_RenownedMatches.R` | Section 4 journal rankings and renowned matches. |
 | `SA_Appendices.R` | `SA03`, `SA11_DMSpanPCAPlots.R`, `SA12`, `SA13`, `SA14` | Appendix exhibits. |
 | `Appendices/TimeFERobustness/run.R` | time-FE module | Time-FE robustness table. |
@@ -27,6 +27,7 @@ Run all commands from `code/`. `MAIN.R` runs the enabled stages as separate
 | Table 2 | `theme_ez_decay.tex` | `S2d_EZThemes.R` |
 | Figure 2, panels A–D | `Fig2a_FactorAdj.pdf`, `Fig2b_PubSampleLimits.pdf`, `Fig2c_MatchedExclCorr.pdf`, `Fig2d_AltMining.pdf` | `S2e_Fig2Plots.R` |
 | Section 3 regressions | `Table_MPStyleRegsNoTimeFE.tex`, `Table_MPStyleRegsTimeFE.tex` | `S3b_MPStyleDecayTables.R` |
+| Trading-activity regressions (not yet placed in the paper) | `Table_TradingActivity.tex` | `S3d_TradingActivityTables.R` |
 | Section 4 journal ranking | `Table_FactorAdjusted_TimeVarying_DisciplineJournal_ff4_t2.tex` | `S4a_ByJournal.R` |
 | Section 4 renowned matches | `inspect-summary.tex` | `S4b_RenownedMatches.R` |
 

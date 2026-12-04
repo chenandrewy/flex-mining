@@ -4,6 +4,7 @@
 # Inputs:  cleaned published returns and chapter-2 mined-strategy caches
 # Outputs: ../Data/Processed/{dmcomp,dmtic}_sumstats.RDS
 #          ../Data/Processed/raw_dm_benchmarks.RDS
+#          ../Data/Processed/matched_uncorr_pairs.RDS
 #          ../Data/Processed/ret_for_plot{0,1}.RDS
 
 # Setup --------------------------------------------------------
@@ -295,6 +296,10 @@ stopifnot(
     by = c("pubname", "sweight", "matched_name")
   )
 )
+
+# The matched-uncorrelated pair list, for consumers that need the individual
+# mined signals behind the benchmark (3f_PrepTradingActivity.R).
+saveRDS(matched_uncorr_pairs, "../Data/Processed/matched_uncorr_pairs.RDS")
 
 rm(
   matched_candidate_returns,

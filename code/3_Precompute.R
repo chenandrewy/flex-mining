@@ -18,9 +18,9 @@ required_files <- c(
   "../Data/Processed/czret_keeponly.RDS",
   paste0(version_prefix, " LongShort.RData"),
   "../Data/Raw/FamaFrenchFactors.RData",
-  # 3f rebuilds stock-level portfolio legs for the trading-activity panel.
+  # 3f builds the trading-activity panel from these.
+  paste0(version_prefix, " TradingActivity.RDS"),
   "../Data/Raw/crspm.RData",
-  "../Data/Raw/CompustatAnnual.RData",
   "../Data/Processed/ticker_Harvey2017JF.RDS"
 )
 rm(settings_env)

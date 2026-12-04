@@ -2,29 +2,45 @@
 # following McLean and Pontiff (2016, Table VI).
 #
 # How to run: source this file from an R script (needs data.table and zoo).
-# Consumers: 3f_PrepTradingActivity.R
+# Consumers: 2a_CompustatToLongshort.R (mined signals)
+#            3f_PrepTradingActivity.R  (published predictors)
 #
-# Months are handled as integer yyyymm inside these helpers so that joins never
-# depend on floating-point yearmon values.
+# Months are integer yyyymm here so that joins never depend on floating-point
+# yearmon values.
 
 yearmon_to_yyyymm <- function(x) {
   m <- round(as.numeric(x) * 12)
   as.integer((m %/% 12) * 100 + m %% 12 + 1)
 }
 
-yyyymm_to_yearmon <- function(x) {
-  zoo::as.yearmon(x %/% 100 + (x %% 100 - 1) / 12)
-}
-
 next_yyyymm <- function(x) {
   as.integer(ifelse(x %% 100 == 12, x + 89L, x + 1L))
+}
+
+# The Chen-Zimmermann firm-level signed predictors (release 2024_10): a parquet
+# file or dataset with permno, yyyymm, and one column per signal.
+find_cz_signal_file <- function() {
+  candidates <- c(
+    Sys.getenv("TRADING_ACTIVITY_CZ_SIGNALS", unset = NA_character_),
+    # written by Appendices/TimeFERobustness/download.R
+    "../Data/Processed/TimeFERobustness/opensourceap/signed_predictors_all_wide-2024_10.parquet",
+    "../Data/Raw/TimeFERobustness/opensourceap/signed_predictors_dl_wide-2024_10.parquet"
+  )
+  found <- candidates[!is.na(candidates) & file.exists(candidates)]
+  if (length(found) == 0L) {
+    stop(
+      "No Chen-Zimmermann firm-level signal file found. Run ",
+      "Appendices/TimeFERobustness/download.R or set TRADING_ACTIVITY_CZ_SIGNALS."
+    )
+  }
+  found[1]
 }
 
 # Stock-month trading-activity traits.
 #
 #' @param crsp_path CRSP monthly file written by 1_Download_and_Clean.R.
-#' @param cz_signal_path Chen-Zimmermann firm-level signed-predictor parquet,
-#'   the source of short interest.
+#' @param cz_signal_path Chen-Zimmermann signal file, the source of short
+#'   interest.
 #' @return data.table keyed by permno, yyyymm with
 #'   ret       monthly return in percent (no delisting adjustment)
 #'   var       squared monthly return (return as a fraction)
@@ -35,22 +51,20 @@ next_yyyymm <- function(x) {
 #'             but one crspm.RData vintage must never mix the two.
 #'   dolvol    vol times the absolute month-end price
 #'   shortint  shares shorted over shares outstanding (missing if above one)
-load_stock_traits <- function(crsp_path, cz_signal_path) {
-  crsp <- data.table::as.data.table(readRDS(crsp_path))[
-    , .(permno, yearm, ret, vol, prc)
-  ]
-  crsp[, yyyymm := yearmon_to_yyyymm(yearm)]
-  stopifnot(!anyDuplicated(crsp, by = c("permno", "yyyymm")))
-
-  traits <- crsp[, .(
-    permno,
-    yyyymm,
+load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
+                              cz_signal_path = find_cz_signal_file()) {
+  traits <- data.table::as.data.table(readRDS(crsp_path))[, .(
+    permno = as.integer(permno),
+    yyyymm = yearmon_to_yyyymm(yearm),
     ret,
     var = (ret / 100)^2,
     # CRSP codes missing volume as a negative number in some vintages.
-    vol = data.table::fifelse(vol < 0, NA_real_, as.numeric(vol))
+    vol = data.table::fifelse(vol < 0, NA_real_, as.numeric(vol)),
+    prc
   )]
-  traits[, dolvol := vol * abs(crsp$prc)]
+  stopifnot(!anyDuplicated(traits, by = c("permno", "yyyymm")))
+  traits[, dolvol := vol * abs(prc)]
+  traits[, prc := NULL]
 
   # The Chen-Zimmermann file stores every predictor signed so that a high value
   # predicts a high return, and it divides shares shorted by shares outstanding
@@ -62,7 +76,11 @@ load_stock_traits <- function(crsp_path, cz_signal_path) {
       dplyr::filter(!is.na(ShortInterest)) |>
       dplyr::collect()
   )
-  short_interest[, shortint := -ShortInterest / 1e6]
+  short_interest <- short_interest[, .(
+    permno = as.integer(permno),
+    yyyymm = as.integer(yyyymm),
+    shortint = -ShortInterest / 1e6
+  )]
   # A typical stock has between 0.01% and 20% of its shares sold short; anything
   # else means the sign or the scale of the source column has changed.
   if (short_interest[
@@ -76,92 +94,54 @@ load_stock_traits <- function(crsp_path, cz_signal_path) {
   # Ratios above one (0.02% of observations, some in the hundreds) are data
   # errors that would dominate a decile mean.
   short_interest[shortint > 1, shortint := NA_real_]
-  short_interest[, `:=`(
-    permno = as.integer(permno), yyyymm = as.integer(yyyymm)
-  )]
-  traits[, permno := as.integer(permno)]
-  traits <- merge(
-    traits,
-    short_interest[, .(permno, yyyymm, shortint)],
-    by = c("permno", "yyyymm"),
-    all.x = TRUE
-  )
+
+  traits <- merge(traits, short_interest, by = c("permno", "yyyymm"), all.x = TRUE)
   data.table::setkey(traits, permno, yyyymm)
   traits[]
 }
 
-# Assign stocks to the extreme portfolios of a signal, month by month.
+# Monthly trading activity of the stocks in a signal's extreme portfolios.
 #
-# This is the ranking rule of signal_to_ports() in 2a_CompustatToLongshort.R
-# (SAS proc rank with ties = min), kept at the stock level instead of being
-# collapsed into a long-short return.
+# Stocks are ranked with the rule of signal_to_ports() in
+# 2a_CompustatToLongshort.R (SAS proc rank with ties = min): the top group is
+# the long leg and the bottom group the short leg.
 #
-#' @param dt data.table with permno, yyyymm (the holding month), signal, and
-#'   ret (the holding-month return; stocks without one are not ranked).
-#' @return data.table with permno, yyyymm, port ("long" or "short"), leg_ret.
-assign_extreme_legs <- function(dt, portnum = 10L) {
-  x <- dt[!is.na(signal) & !is.na(ret) & is.finite(signal)]
-  x[, group := floor(
-    data.table::frank(signal, ties.method = "min") * portnum / (.N + 1)
-  ) + 1, by = yyyymm]
-  x <- x[group == 1 | group == portnum]
-  x[, .(
-    permno = as.integer(permno),
-    yyyymm,
-    port = data.table::fifelse(group == portnum, "long", "short"),
-    leg_ret = ret
-  )]
-}
-
-# Collapse the legs of one signal into monthly trading-activity measures.
-#
-#' @param legs Output of assign_extreme_legs().
-#' @param traits Output of load_stock_traits().
+#' @param dt data.table with one row per stock and holding month: yyyymm,
+#'   signal, ret (stocks without a holding-month return are not ranked), and
+#'   the traits var, vol, dolvol, shortint.
 #' @param min_stocks_per_leg Months with fewer stocks in either leg are dropped.
 #' @return data.table with one row per month in which both legs hold stocks:
 #'   log_var, log_vol, log_dolvol  log of the equal-weighted mean across the
 #'                                 stocks in either leg
 #'   si          100 x (mean short interest in the short leg minus the mean in
 #'               the long leg)
-#'   ret_ls      equal-weighted long-minus-short return (percent)
 #'   nstock_long, nstock_short
-#'   NULL if the signal never fills both legs in the same month.
-aggregate_leg_traits <- function(legs, traits, min_stocks_per_leg = 1L) {
-  if (nrow(legs) == 0L) return(NULL)
-  x <- traits[legs, on = .(permno, yyyymm)]
+leg_trading_activity <- function(dt, portnum = 10L, min_stocks_per_leg = 1L) {
+  x <- dt[!is.na(signal) & !is.na(ret) & is.finite(signal)]
+  x[, group := floor(
+    data.table::frank(signal, ties.method = "min") * portnum / (.N + 1)
+  ) + 1, by = yyyymm]
+  x <- x[group == 1 | group == portnum]
 
   log_positive <- function(v) {
     v[!is.finite(v) | v <= 0] <- NA_real_
     log(v)
   }
-  either_leg <- x[, .(
+  out <- x[, .(
     log_var = log_positive(mean(var, na.rm = TRUE)),
     log_vol = log_positive(mean(vol, na.rm = TRUE)),
-    log_dolvol = log_positive(mean(dolvol, na.rm = TRUE))
+    log_dolvol = log_positive(mean(dolvol, na.rm = TRUE)),
+    si = 100 * (
+      mean(shortint[group == 1], na.rm = TRUE) -
+        mean(shortint[group == portnum], na.rm = TRUE)
+    ),
+    nstock_long = sum(group == portnum),
+    nstock_short = sum(group == 1)
   ), by = yyyymm]
-
-  by_leg <- x[, .(
-    shortint = mean(shortint, na.rm = TRUE),
-    ret = mean(leg_ret),
-    nstock = .N
-  ), by = .(yyyymm, port)]
-  long <- by_leg[port == "long"]
-  short <- by_leg[port == "short"]
-  both <- merge(long, short, by = "yyyymm", suffixes = c("_long", "_short"))
-  both <- both[
+  out[is.nan(si), si := NA_real_]
+  out <- out[
     nstock_long >= min_stocks_per_leg & nstock_short >= min_stocks_per_leg
   ]
-  if (nrow(both) == 0L) return(NULL)
-  both <- both[, .(
-    yyyymm,
-    si = 100 * (shortint_short - shortint_long),
-    ret_ls = ret_long - ret_short,
-    nstock_long,
-    nstock_short
-  )]
-  both[is.nan(si), si := NA_real_]
-
-  out <- merge(either_leg, both, by = "yyyymm")
   data.table::setorder(out, yyyymm)
   out[]
 }
