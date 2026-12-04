@@ -8,6 +8,7 @@
 #          ../Data/tmpAllDat.fst and ../Data/make_many_ls.log (temporary/progress)
 
 source("0_Environment.R")
+source("helpers/dm_signals.R")
 
 make_signal_list = function(signal_form, xvars, scale_vars, validDenoms = NULL) {
 
@@ -139,88 +140,8 @@ derive_valid_denoms = function(comp0, keepnames) {
 }
 
 
-# function for turning xused into a signal
-dataset_to_signal = function(form, dt, v1, v2){
-
-  stopifnot("form must be one of ratio, ratioChange, ratioChangePct,
-            levelChangePct, levelChangeScaled, levelsChangePct_Change, noise" =
-              form %in% c('v1/v2', 'diff(v1/v2)', 'pdiff(v1/v2)',
-                          'pdiff(v1)', 'diff(v1)/lag(v2)', 'pdiff(v1)-pdiff(v2)', 'noise'))
-
-  if (form == 'v1/v2'){
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(dt %>% pull(tmp))
-
-  } else if (form == 'diff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = tmp - lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
-  } else if (form == 'pdiff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
-  } else if (form == 'diff(v1)/lag(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = (tmp - lag(tmp, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        pull(tmp3)
-    )
-
-  } else if (form == 'pdiff(v1)-pdiff(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12),
-               tmp4 = 100*(tmp2 - lag(tmp2, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        mutate(tmp5 = tmp3 - tmp4) %>%
-        pull(tmp5)
-    )
-
-
-  } else if (form == 'pdiff(v1)') {
-
-    dt[,'tmp'] = dt[, 'v1']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
-  } else if (form == 'noise'){
-    # pure noise
-    return = runif(dim(xusedcurr)[1])
-  } # end if form
-
-} # end dataset_to_signal
+# dataset_to_signal() (turns xused into a signal) and build_dm_stock_panel()
+# live in helpers/dm_signals.R, shared with 3f_PrepTradingActivity.R.
 
 
 
@@ -506,133 +427,26 @@ if (globalSettings$compute$interactive_mode) {
 # Create big temp data ---------------------------------------------------------------
 tic = Sys.time()
 
-if (debugset$prep_data){  
-  # do everything in data.table for efficiency  
-  
+if (debugset$prep_data){
+
   # safety delete
   file.remove('../Data/tmpAllDat.fst')
-  
-  # import and merge ===
+
   ## comp0 (raw annual Compustat) is already in memory from the
   ## valid-denominator step above; reuse it rather than re-reading the file.
-  comp1 = copy(comp0 %>% select(all_of(varlist$xall), gvkey, permno, datayearm))
-  
-  #Yan and Zheng (2017): To mitigate a backfilling bias, we require that a firm be listed on Compustat for two years
-  #before it is included in our sample (Fama and French 1993)
-  setorder(comp1, gvkey, permno, datayearm)
-  comp1[, years_on_comp := datayearm - min(datayearm), by = 'gvkey']
-  comp1 = comp1[years_on_comp >= user$data$backfill_dropyears][, !c('years_on_comp')]
-  
-  # keep only if permno is ok (must be done after backfill adjustment)
-  comp1 = comp1[!is.na(permno)]
-  
-  # lag signal, then keep around until signalyearm == datadate + toostale_months
-  comp1[ , signalyearm := datayearm + user$data$data_avail_lag/12]
-  
-  comp2 = copy(comp1)
-  for (lagi in (user$data$data_avail_lag+1):user$data$toostale_months){
-    temp = copy(comp1)
-    temp[ , signalyearm := datayearm + lagi/12]
-    comp2 = rbind(comp2, temp)
-  }
-  
-  # remove duplicate permno-signalyearm, keep most recent datayearm
-  setorder(comp2, permno, signalyearm, -datayearm)
-  comp2 = comp2[, head(.SD, 1), by = .(permno, signalyearm)]
-  
-  # enforce updating frequency (aka rebalancing) 
-  comp2[
-    , temp_month := as.numeric(12*(signalyearm %% 1)+1)
-  ][
-    , reup_id := if_else(temp_month %in% user$data$reup_months, 1, NA_real_)
-  ][
-    , (varlist$xall) := lapply(.SD, function(x) x*reup_id ), .SDcols = varlist$xall 
-  ]
-  
-  # fill NA with most recent x by permno 
-  #   this takes all the time
-  setorder(comp2, permno, signalyearm, -datayearm)
-  comp2[ , (varlist$xall) := nafill(.SD, 'locf'), by = .(permno, datayearm), .SDcols = varlist$xall]
-  comp2[ , (c('temp_month', 'reup_id')) := NULL]
-  
-  # import crsp data
-  crsp = readRDS('../Data/Raw/crspm.RData')
-  setDT(crsp)
-  
-  # timing adjustments
-  setorder(crsp, permno, yearm)
-  lagme = setdiff(names(crsp), c('permno','yearm','ret','retx','dlret'))
-  crsp[ , (lagme) := data.table::shift(.SD, n=1, type = 'lag'), by = permno, .SDcols = lagme]
-  setnames(crsp, old = 'yearm', new = 'ret_yearm')  
-  
-  # filters
-  if (!is.na(user$data$crsp_filter)) {
-    crsp = crsp %>%
-      filter(eval(parse(text=user$data$crsp_filter)))
-  }
-  
-  # incorporate delisting return
-  # GHZ cite Johnson and Zhao (2007), Shumway and Warther (1999)
-  # but the way HXZ does this might be a bit better
-  if (user$data$delist_adj == 'ghz') {
-    crsp = crsp %>%
-      mutate(
-        dlret = ifelse(
-          is.na(dlret)
-          & (dlstcd == 500 | (dlstcd >=520 & dlstcd <=584))
-          & (exchcd == 1 | exchcd == 2)
-          , -35
-          , dlret
-        )
-        , dlret = ifelse(
-          is.na(dlret)
-          & (dlstcd == 500 | (dlstcd >=520 & dlstcd <=584))
-          & (exchcd == 3)
-          , -55
-          , dlret
-        )
-        , dlret = ifelse(
-          dlret < -100 & !is.na(dlret)
-          , -100
-          , dlret
-        )
-        , dlret = ifelse(
-          is.na(dlret)
-          , 0
-          , dlret
-        )
-        , ret = 100*((1+ret/100)*(1+dlret/100)-1)
-        , ret = ifelse(
-          is.na(ret) & ( dlret != 0)
-          , dlret
-          , ret
-        )
-      )
-  }
-  
-  # clean up crsp
-  crsp = crsp %>%
-    transmute(
-      permno, ret_yearm, ret, me_monthly = me
-    ) %>%
-    filter(
-      ret_yearm >= as.yearmon(user$data$return_start)
-    )
-  
-  # merge, signals available at signalyearm get used for returns in ret_yearm
-  comp2[ , ret_yearm := signalyearm + 1/12]
-  alldat = merge(crsp, comp2, all.x=TRUE, by = c('permno','ret_yearm'))
-  
+  ## build_dm_stock_panel() lives in helpers/dm_signals.R.
+  alldat = build_dm_stock_panel(comp0, varlist$xall, user$data)
+
   # Save to fst such that parallelization works without having to load big file onto each worker
   fst::write_fst(alldat, '../Data/tmpAllDat.fst')
-  
+
   # used later
   ret_dates = alldat %>% transmute(date = ret_yearm) %>% as_tibble() %>%  distinct() %>% arrange()
-  
-  
-  rm(comp0,comp1,comp2,crsp,alldat)
+
+
+  rm(comp0,alldat)
   gc()
-  
+
 } # end prepare_data
 
 

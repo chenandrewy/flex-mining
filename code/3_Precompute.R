@@ -18,6 +18,9 @@ required_files <- c(
   "../Data/Processed/czret_keeponly.RDS",
   paste0(version_prefix, " LongShort.RData"),
   "../Data/Raw/FamaFrenchFactors.RData",
+  # 3f rebuilds stock-level portfolio legs for the trading-activity panel.
+  "../Data/Raw/crspm.RData",
+  "../Data/Raw/CompustatAnnual.RData",
   "../Data/Processed/ticker_Harvey2017JF.RDS"
 )
 rm(settings_env)
@@ -47,3 +50,4 @@ run_script("3b_DataMiningSummary.R")
 run_script("3c_FactorAdjustedDMPrep.R")
 run_script("3d_DMCorrelationsPCA.R")
 run_script("3e_DMSpanPCA.R")
+run_script("3f_PrepTradingActivity.R")

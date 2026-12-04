@@ -2,15 +2,18 @@
 #
 # How to run: set the working directory to flex-mining/, then
 #   Rscript S3_Learning.R
-# Inputs:  chapter-3 raw_dm_benchmarks.RDS
-# Outputs: component and manuscript-layout MP-style regression tables under
-#          ../Results
+# Inputs:  chapter-3 raw_dm_benchmarks.RDS and trading_activity_panel.RDS
+# Outputs: component and manuscript-layout MP-style regression tables and the
+#          trading-activity table under ../Results
 #
 # S3a_MPStyleDecayModels.R estimates the regression models (including
 # fixed-effect specifications); S3b_MPStyleDecayTables.R renders their tables.
+# S3c_TradingActivityModels.R and S3d_TradingActivityTables.R do the same for
+# the trading activity of the stocks in the predictor portfolios.
 
 required_files <- c(
-  "../Data/Processed/raw_dm_benchmarks.RDS"
+  "../Data/Processed/raw_dm_benchmarks.RDS",
+  "../Data/Processed/trading_activity_panel.RDS"
 )
 
 missing_files <- required_files[!file.exists(required_files)]
@@ -31,3 +34,5 @@ run_script <- function(path) {
 
 run_script("S3a_MPStyleDecayModels.R")
 run_script("S3b_MPStyleDecayTables.R")
+run_script("S3c_TradingActivityModels.R")
+run_script("S3d_TradingActivityTables.R")
