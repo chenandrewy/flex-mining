@@ -71,3 +71,6 @@ scratch.md
 
 # Claude Code local settings
 .claude/settings.local.json
+/.Rproj.user
+.Rhistory
+*.Rproj
