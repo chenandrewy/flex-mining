@@ -77,12 +77,6 @@ make_signal_list = function(signal_form, xvars, scale_vars, validDenoms = NULL) 
   return(tmp)
 }
 
-
-
-
-
-
-
 # Derive valid-denominator metadata in memory from raw Compustat.
 # Formerly the standalone 1a_ValidDenoms.R, which round-tripped the results
 # through DataIntermediate CSVs. 2a is the only consumer, so it is kept in
@@ -388,8 +382,6 @@ make_many_ls = function(){
   return(list(ret = ls_dat, activity = activity))
 
 } # make_many_ls
-
-# "form portfolios based on the first, second, and third letters of the ticker symbol"
 
 tic = Sys.time()
 

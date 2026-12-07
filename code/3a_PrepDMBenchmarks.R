@@ -4,7 +4,7 @@
 # Inputs:  cleaned published returns and chapter-2 mined-strategy caches
 # Outputs: ../Data/Processed/{dmcomp,dmtic}_sumstats.RDS
 #          ../Data/Processed/raw_dm_benchmarks.RDS
-#          ../Data/Processed/matched_uncorr_pairs.RDS
+#          ../Data/Processed/{matched_uncorr,accounting_t2}_pairs.RDS
 #          ../Data/Processed/ret_for_plot{0,1}.RDS
 
 # Setup --------------------------------------------------------
@@ -139,6 +139,16 @@ print(stop_time - start_time)
 # look-alikes.
 accounting_t2_uncorr_matched <- apply_uncorrelated_screen(accounting_t2_matched)
 
+# The t>2 pair list, for consumers that need the individual mined signals
+# behind this benchmark and its uncorrelated subset, which they recover with
+# apply_uncorrelated_screen() (3f_PrepTradingActivity.R).
+saveRDS(
+  accounting_t2_matched[
+    , .(pubname, sweight, dmname, sampstart, sampend, orientation, rho)
+  ],
+  "../Data/Processed/accounting_t2_pairs.RDS"
+)
+
 print("Making t>2 & uncorrelated event time returns")
 start_time <- Sys.time()
 accounting_t2_uncorr_event_time <- make_DM_event_returns(
@@ -196,6 +206,7 @@ ret_for_plot1 = ret_for_plot0 %>%
 # inputs are transient and are recomputed only by the Appendix Table B.1 script.
 
 matched_czsum <- czsum %>%
+  select(-pubdate) %>%
   as_tibble() %>%
   left_join(
     czret %>% distinct(signalname, pubdate),
@@ -218,6 +229,7 @@ matched_pair_data <- build_matched_uncorr_pair_data(
   matched_czsum,
   dmcomp$name
 )
+
 matched_candidate_returns <- matched_pair_data$candidate_returns
 history_qualified_pairs <- matched_pair_data$history_pairs
 matched_uncorr_pairs <- matched_pair_data$uncorr_pairs

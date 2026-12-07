@@ -25,6 +25,21 @@ Date: 2026-11-19. Branch: `MPTradingActivity`. Status: implemented, not yet run 
   single columns from the parquet; `find_cz_signal_file()` is gone.
 - **Branch.** `main` (PR #25: Hugging Face downloads, `helpers/driver.R`) was merged into
   `MPTradingActivity`; the drivers and S3c/S3d/3f use `require_files()` / `run_script()`.
+- **Benchmarks and leg rules (2026-12-07).** The decile rule loses the discrete predictors
+  (27 of 172), and the matched benchmark exists for 138 predictors only. 3a now also saves
+  `accounting_t2_uncorr_pairs.RDS`; 3f builds both benchmarks (`matched`, `broad`) and two
+  published-leg rules (`_pub` deciles; `_pubcat` deciles for continuous, highest against
+  lowest signal value for discrete). S3c estimates six specifications (2 benchmarks ×
+  Deciles / Continuous / Categories) and caches coefficient tables, not fitted objects;
+  S3d writes one table each. Broad + Categories covers 171 of 172 predictors.
+- **Four-column table and outcome choice (2026-12-07).** `Table_TradingActivityPanels.tex`
+  has one panel per outcome and columns academic / data mining (|t| > 2) / uncorrelated
+  data mining / academic minus uncorrelated, on the broad benchmark with the category rule.
+  3a now saves `accounting_t2_pairs.RDS` (with `rho`; 3f applies the correlation screen
+  itself) in place of `accounting_t2_uncorr_pairs.RDS`. 3f and S3c carry every outcome 2a saved; the
+  `outcomes` vector at the top of S3d chooses the panels; outcomes are defined once in `trading_activity_outcomes`
+  (`helpers/trading_activity.R`). The helper also computes `vol_ls` (log mean volume long
+  minus short); it becomes available for the mined signals after the next chapter-2 run.
 
 Tested: 2a on the two-signal shortlist under a test output name (parallel workers; leg sizes
 and months in `TradingActivity.RDS` equal those in `LongShort.RData`); 3f on that output with

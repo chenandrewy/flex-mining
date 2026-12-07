@@ -27,7 +27,7 @@ Run all commands from `code/`. `MAIN.R` runs the enabled stages as separate
 | Table 2 | `theme_ez_decay.tex` | `S2d_EZThemes.R` |
 | Figure 2, panels A–D | `Fig2a_FactorAdj.pdf`, `Fig2b_PubSampleLimits.pdf`, `Fig2c_MatchedExclCorr.pdf`, `Fig2d_AltMining.pdf` | `S2e_Fig2Plots.R` |
 | Section 3 regressions | `Table_MPStyleRegsNoTimeFE.tex`, `Table_MPStyleRegsTimeFE.tex` | `S3b_MPStyleDecayTables.R` |
-| Trading-activity regressions (not yet placed in the paper) | `Table_TradingActivity.tex` | `S3d_TradingActivityTables.R` |
+| Trading-activity regressions (not yet placed in the paper) | `Table_TradingActivityPanels.tex`: one panel per outcome chosen at the top of `S3d`; columns academic, data mining, uncorrelated data mining, academic minus uncorrelated data mining. Alternatives: `Table_TradingActivity{,Broad}{,_Continuous,_Categories}.tex`: matched or broad (`\|t\|>2`, uncorrelated) benchmark; deciles for all predictors, continuous predictors only, or highest-vs-lowest value for discrete predictors | `S3d_TradingActivityTables.R` |
 | Section 4 journal ranking | `Table_FactorAdjusted_TimeVarying_DisciplineJournal_ff4_t2.tex` | `S4a_ByJournal.R` |
 | Section 4 renowned matches | `inspect-summary.tex` | `S4b_RenownedMatches.R` |
 

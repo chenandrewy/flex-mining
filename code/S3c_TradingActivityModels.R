@@ -1,6 +1,6 @@
 # Estimate McLean-Pontiff (2016, Table VI) style trading-activity regressions
-# for published predictors, their matched and uncorrelated data-mined
-# benchmark, and the difference between the two.
+# for published predictors, their data-mined benchmark, and the difference
+# between the two.
 #
 # How to run: normally run through S3_Learning.R from code/.
 # Inputs:  ../Data/Processed/trading_activity_panel.RDS (3f_PrepTradingActivity.R)
@@ -8,10 +8,11 @@
 #
 # The regressions are those of S3a_MPStyleDecayModels.R with the long-short
 # return replaced by a trading-activity measure of the stocks in the extreme
-# portfolios. S3d_TradingActivityTables.R renders the cached models into TeX.
+# portfolios. S3d_TradingActivityTables.R renders the cached results into TeX.
 
 rm(list = ls())
 source("0_Environment.R")
+source("helpers/trading_activity.R")
 
 panel_path <- "../Data/Processed/trading_activity_panel.RDS"
 require_files(
@@ -19,87 +20,113 @@ require_files(
 )
 activity <- readRDS(panel_path)
 
-# Outcomes in table order. As in McLean and Pontiff, the three log outcomes
-# trend upward over the sample and get time fixed effects in the baseline;
-# short interest is already a difference between the two legs of the same
-# cross-section and does not.
-outcomes <- list(
-  log_var = list(label = "Variance", baseline_time_fe = TRUE),
-  log_vol = list(label = "Trading Volume", baseline_time_fe = TRUE),
-  log_dolvol = list(label = "Dollar Volume", baseline_time_fe = TRUE),
-  si = list(label = "Short - Long Short Interest", baseline_time_fe = FALSE)
+# Specifications: a data-mined benchmark (matched = matched and uncorrelated,
+# broad = |t| > 2 and uncorrelated) crossed with how the published predictors'
+# legs are formed and which predictors are kept.
+#   Deciles     extreme deciles for every predictor (most discrete ones drop
+#               out because they cannot fill both deciles)
+#   Continuous  extreme deciles, continuous predictors only
+#   Categories  extreme deciles for continuous predictors, highest against
+#               lowest signal value for discrete ones
+leg_rules <- list(
+  Deciles = list(pub_suffix = "_pub", continuous_only = FALSE),
+  Continuous = list(pub_suffix = "_pub", continuous_only = TRUE),
+  Categories = list(pub_suffix = "_pubcat", continuous_only = FALSE)
 )
+specs <- list()
+for (benchmark_name in c("matched", "broad")) {
+  for (rule_name in names(leg_rules)) {
+    specs[[paste(benchmark_name, rule_name, sep = "_")]] <- c(
+      list(benchmark = benchmark_name, leg_rule = rule_name),
+      leg_rules[[rule_name]]
+    )
+  }
+}
 
-# One regression panel per outcome: published value, benchmark value, and
-# their difference on the common complete-case sample from the original sample
-# start onward. The dummies are defined as in S3a, so Post-Pub is the effect
-# in addition to Post-Sample.
-build_reg_panel <- function(panel, outcome) {
-  panel %>%
+# Every outcome 3f carried into the panel, with its label and default fixed
+# effects (see trading_activity_outcomes). Each is estimated with and without
+# time fixed effects; S3d chooses what to tabulate.
+outcomes <- trading_activity_outcomes[
+  intersect(names(trading_activity_outcomes), activity$metadata$outcomes)
+]
+
+# Left-hand sides: published value (pub), benchmark value (dm), and their
+# difference (diff). The broad benchmark also has the |t| > 2 mined signals
+# before the correlation screen (dmall); dm is then the uncorrelated subset.
+lhs_for <- function(spec) {
+  if (spec$benchmark == "broad") c("pub", "dmall", "dm", "diff") else c("pub", "dm", "diff")
+}
+
+# One regression panel per specification and outcome, on the common
+# complete-case sample from the original sample start onward. The dummies are
+# defined as in S3a, so Post-Pub is the effect in addition to Post-Sample.
+build_reg_panel <- function(spec, outcome) {
+  activity$panel %>%
+    filter(benchmark == spec$benchmark, !(spec$continuous_only & discrete)) %>%
     transmute(
       pubname, eventDate, calendarDate, sampstart, sampend, pubdate,
-      pub = .data[[paste0(outcome, "_pub")]],
+      pub = .data[[paste0(outcome, spec$pub_suffix)]],
       dm = .data[[paste0(outcome, "_dm")]],
+      dmall = .data[[paste0(outcome, "_dmall")]],
       postSample = ifelse(calendarDate >= sampend, 1, 0),
       postPub = ifelse(calendarDate >= pubdate, 1, 0)
     ) %>%
     mutate(diff = pub - dm) %>%
     filter(
       calendarDate >= sampstart,
-      complete.cases(pub, dm, postSample, postPub)
+      complete.cases(across(all_of(lhs_for(spec))))
     )
 }
 
+# Keep what the tables need rather than the fitted objects, which would add
+# up to several hundred MB across specifications.
 fit_outcome <- function(lhs, data, time_fe) {
   fixed_effects <- if (time_fe) "pubname + calendarDate" else "pubname"
-  fixest::feols(
+  fit <- fixest::feols(
     stats::as.formula(paste0(lhs, " ~ postSample + postPub | ", fixed_effects)),
     data = data,
-    cluster = ~pubname + calendarDate
+    cluster = ~pubname + calendarDate,
+    notes = FALSE
+  )
+  list(
+    coeftable = fixest::coeftable(fit),
+    nobs = stats::nobs(fit),
+    wr2 = as.numeric(fixest::fitstat(fit, "wr2")$wr2)
   )
 }
 
-# Published / data-mined / difference under one fixed-effect choice.
-fits_for <- function(data, time_fe) list(
-  pub = fit_outcome("pub", data, time_fe),
-  dm = fit_outcome("dm", data, time_fe),
-  diff = fit_outcome("diff", data, time_fe)
-)
+# Every left-hand side under one fixed-effect choice.
+fits_for <- function(data, lhs, time_fe) {
+  lapply(setNames(lhs, lhs), fit_outcome, data = data, time_fe = time_fe)
+}
 
 models <- list()
 sample_info <- list()
-for (outcome in names(outcomes)) {
-  reg_data <- build_reg_panel(activity$panel, outcome)
-  if (nrow(reg_data) == 0L) {
-    stop("The trading-activity regression panel is empty for ", outcome, ".")
+for (spec_name in names(specs)) {
+  for (outcome in names(outcomes)) {
+    reg_data <- build_reg_panel(specs[[spec_name]], outcome)
+    if (nrow(reg_data) == 0L) {
+      stop("The trading-activity regression panel is empty for ", spec_name,
+           ", ", outcome, ".")
+    }
+    lhs <- lhs_for(specs[[spec_name]])
+    models[[spec_name]][[outcome]] <- list(
+      time_fe = fits_for(reg_data, lhs, TRUE),
+      no_time_fe = fits_for(reg_data, lhs, FALSE)
+    )
+    sample_info[[spec_name]][[outcome]] <- list(
+      label = outcomes[[outcome]]$label,
+      default_time_fe = outcomes[[outcome]]$time_fe,
+      predictor_count = dplyr::n_distinct(reg_data$pubname),
+      observation_count = nrow(reg_data),
+      first_month = min(reg_data$calendarDate),
+      last_month = max(reg_data$calendarDate)
+    )
+    cat(
+      "S3c", spec_name, outcome, ":", nrow(reg_data), "signal-months,",
+      sample_info[[spec_name]][[outcome]]$predictor_count, "predictors\n"
+    )
   }
-  time_fe <- outcomes[[outcome]]$baseline_time_fe
-  models[[outcome]] <- list(
-    baseline = fits_for(reg_data, time_fe),
-    # The other fixed-effect choice, kept for robustness; not tabulated.
-    alternative = fits_for(reg_data, !time_fe)
-  )
-  nobs_vec <- vapply(
-    unlist(models[[outcome]], recursive = FALSE), stats::nobs, numeric(1)
-  )
-  stopifnot(length(unique(nobs_vec)) == 1L)
-
-  sample_info[[outcome]] <- list(
-    label = outcomes[[outcome]]$label,
-    baseline_time_fe = time_fe,
-    predictor_count = dplyr::n_distinct(reg_data$pubname),
-    observation_count = nrow(reg_data),
-    first_month = min(reg_data$calendarDate),
-    last_month = max(reg_data$calendarDate),
-    insample_mean_pub = mean(reg_data$pub[reg_data$postSample == 0]),
-    insample_mean_dm = mean(reg_data$dm[reg_data$postSample == 0])
-  )
-  cat(
-    "S3c", outcome, ":", nrow(reg_data), "signal-months,",
-    sample_info[[outcome]]$predictor_count, "predictors,",
-    format(sample_info[[outcome]]$first_month), "to",
-    format(sample_info[[outcome]]$last_month), "\n"
-  )
 }
 
 saveRDS(
@@ -107,6 +134,7 @@ saveRDS(
     metadata = list(
       panel_path = panel_path,
       pair_fingerprint_sha256 = activity$metadata$pair_fingerprint_sha256,
+      specs = specs,
       outcomes = sample_info
     ),
     models = models

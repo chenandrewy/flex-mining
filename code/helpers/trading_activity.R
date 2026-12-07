@@ -8,6 +8,37 @@
 # Months are integer yyyymm here so that joins never depend on floating-point
 # yearmon values.
 
+# The outcomes the helpers below compute, in table order.
+#   label    column or panel title in the tables
+#   time_fe  baseline fixed effects. As in McLean and Pontiff, the outcomes
+#            that average over both legs trend upward over the sample and get
+#            time fixed effects; a difference between the two legs of the same
+#            cross-section does not.
+#   signed   TRUE for a difference between the legs. It changes sign when a
+#            mined signal is traded upside down, which swaps its legs.
+trading_activity_outcomes <- list(
+  log_var = list(
+    label = "Variance", time_fe = TRUE, signed = FALSE,
+    definition = "log of the mean squared monthly return across stocks in either leg"
+  ),
+  log_vol = list(
+    label = "Trading Volume", time_fe = TRUE, signed = FALSE,
+    definition = "log of mean shares traded (CRSP native unit) across stocks in either leg"
+  ),
+  log_dolvol = list(
+    label = "Dollar Volume", time_fe = TRUE, signed = FALSE,
+    definition = "log of mean shares traded times price across stocks in either leg"
+  ),
+  vol_ls = list(
+    label = "Long $-$ Short Trading Volume", time_fe = FALSE, signed = TRUE,
+    definition = "log of mean shares traded in the long leg minus the same in the short leg"
+  ),
+  si = list(
+    label = "Short $-$ Long Short Interest", time_fe = FALSE, signed = TRUE,
+    definition = "100 x (mean short interest ratio in the short leg minus the long leg)"
+  )
+)
+
 yearmon_to_yyyymm <- function(x) {
   m <- round(as.numeric(x) * 12)
   as.integer((m %/% 12) * 100 + m %% 12 + 1)
@@ -69,7 +100,7 @@ load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
       "shares shorted to shares outstanding; check the signal's sign and scale."
     )
   }
-  # Ratios above one (0.02% of observations, some in the hundreds) are data
+  # Ratios above one (around 100 obs out of 1.5m) are data
   # errors that would dominate a decile mean.
   short_interest[shortint > 1, shortint := NA_real_]
 
@@ -82,23 +113,33 @@ load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
 #
 # Stocks are ranked with the rule of signal_to_ports() in
 # 2a_CompustatToLongshort.R (SAS proc rank with ties = min): the top group is
-# the long leg and the bottom group the short leg.
+# the long leg and the bottom group the short leg. A discrete signal has too
+# few distinct values for that rule, so its long leg is the stocks with the
+# month's highest signal value and its short leg those with the lowest.
 #
 #' @param dt data.table with one row per stock and holding month: yyyymm,
 #'   signal, ret (stocks without a holding-month return are not ranked), and
 #'   the traits var, vol, dolvol, shortint.
+#' @param discrete TRUE for signals with a few distinct values.
 #' @param min_stocks_per_leg Months with fewer stocks in either leg are dropped.
 #' @return data.table with one row per month in which both legs hold stocks:
-#'   log_var, log_vol, log_dolvol  log of the equal-weighted mean across the
-#'                                 stocks in either leg
-#'   si          100 x (mean short interest in the short leg minus the mean in
-#'               the long leg)
-#'   nstock_long, nstock_short
-leg_trading_activity <- function(dt, portnum = 10L, min_stocks_per_leg = 1L) {
+#'   the outcomes in trading_activity_outcomes (equal-weighted means across
+#'   stocks), nstock_long, and nstock_short.
+leg_trading_activity <- function(dt, portnum = 10L, discrete = FALSE,
+                                 min_stocks_per_leg = 1L) {
   x <- dt[!is.na(signal) & !is.na(ret) & is.finite(signal)]
-  x[, group := floor(
-    data.table::frank(signal, ties.method = "min") * portnum / (.N + 1)
-  ) + 1, by = yyyymm]
+  if (discrete) {
+    x[, `:=`(top = max(signal), bottom = min(signal)), by = yyyymm]
+    x[, group := data.table::fcase(
+      top == bottom, NA_real_,
+      signal == top, as.numeric(portnum),
+      signal == bottom, 1
+    )]
+  } else {
+    x[, group := floor(
+      data.table::frank(signal, ties.method = "min") * portnum / (.N + 1)
+    ) + 1, by = yyyymm]
+  }
   x <- x[group == 1 | group == portnum]
 
   log_positive <- function(v) {
@@ -109,6 +150,8 @@ leg_trading_activity <- function(dt, portnum = 10L, min_stocks_per_leg = 1L) {
     log_var = log_positive(mean(var, na.rm = TRUE)),
     log_vol = log_positive(mean(vol, na.rm = TRUE)),
     log_dolvol = log_positive(mean(dolvol, na.rm = TRUE)),
+    vol_ls = log_positive(mean(vol[group == portnum], na.rm = TRUE)) -
+      log_positive(mean(vol[group == 1], na.rm = TRUE)),
     si = 100 * (
       mean(shortint[group == 1], na.rm = TRUE) -
         mean(shortint[group == portnum], na.rm = TRUE)

@@ -68,8 +68,9 @@ from the same broad accounting `|t| > 2` selection as the raw benchmark.
 | dm_correlation_quantiles.RDS              | <1 MB  | 3d_DMCorrelationsPCA.R     | S2c table                              |
 | dm_span_analysis.RDS                      | 5 MB   | 3e_DMSpanPCA.R    | SA11 spanning plots                    |
 | sumsignal_oos_30y_*.csv (6 files)         | <1 MB  | 3b_DataMiningSummary.R     | S2b / export; current               |
-| matched_uncorr_pairs.RDS                  | small  | 3a_PrepDMBenchmarks.R      | 3f; current                         |
-| trading_activity_panel.RDS                | ~3 MB  | 3f_PrepTradingActivity.R   | S3c; current                        |
+| matched_uncorr_pairs.RDS                  | <1 MB  | 3a_PrepDMBenchmarks.R      | 3f; current                         |
+| accounting_t2_pairs.RDS                   | small  | 3a_PrepDMBenchmarks.R      | 3f; current                         |
+| trading_activity_panel.RDS                | 16 MB  | 3f_PrepTradingActivity.R   | S3c; current                        |
 ```
 
 `2a_CompustatToLongshort.R` also writes `<dataVersion> TradingActivity.RDS`:
@@ -97,7 +98,7 @@ raw universe; model-specific eligible counts are recorded on regeneration.
 | File                                      | Size   | Produced by               | Read by / status              |
 |-------------------------------------------|--------|---------------------------|-------------------------------|
 | mp_style_decay_models.RDS                 | 31 MB  | S3a_MPStyleDecayModels.R  | S3b; current (Tables 3 and 4) |
-| trading_activity_models.RDS               | ~90 MB | S3c_TradingActivityModels.R | S3d; current (trading-activity table) |
+| trading_activity_models.RDS               | <1 MB  | S3c_TradingActivityModels.R | S3d; current (trading-activity table) |
 ```
 
 ## Removed or retired artifacts

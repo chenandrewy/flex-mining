@@ -1,26 +1,31 @@
 # Prepare the trading-activity panel behind the McLean-Pontiff (2016, Table VI)
-# style regressions: variance, trading volume, dollar volume, and short interest
-# of the stocks in each published predictor's extreme portfolios, next to the
-# same measures for its matched and uncorrelated data-mined signals (benchmark
-# A4, the benchmark of Panel (b) in the MP-style return tables).
+# style regressions: trading activity of the stocks in each published
+# predictor's extreme portfolios, next to the same measures for its data-mined
+# benchmarks. Benchmarks, as in the MP-style return tables:
+#   matched  matched and uncorrelated mined signals (A4, Panel (b))
+#   broad    |t| > 2 mined signals (A1), in *_dmall, and the uncorrelated ones
+#            among them (A2, Panel (a)), in *_dm
+# and two ways to form the published predictors' legs:
+#   *_pub     extreme deciles for every predictor. Most discrete predictors
+#             cannot fill both deciles and drop out.
+#   *_pubcat  extreme deciles for continuous predictors; for discrete ones the
+#             stocks with the highest signal value against those with the lowest.
 #
 # How to run: normally run through 3_Precompute.R (after 3a) from code/.
-# Inputs:  ../Data/Processed/raw_dm_benchmarks.RDS and matched_uncorr_pairs.RDS
-#          (3a), the versioned TradingActivity.RDS (2a), and
-#          ../Data/Raw/{crspm.RData,CZSignals.parquet} (1_Download_and_Clean.R)
+# Inputs:  ../Data/Processed/raw_dm_benchmarks.RDS, matched_uncorr_pairs.RDS and
+#          accounting_t2_pairs.RDS (3a), the versioned TradingActivity.RDS (2a),
+#          and ../Data/Raw/{crspm.RData,CZSignals.parquet,SignalDoc.csv}
+#          (1_Download_and_Clean.R)
 # Outputs: ../Data/Processed/trading_activity_panel.RDS
 #
 # The mined signals' measures come from 2a, which computes them while it ranks
-# the stocks. Published legs are built here by applying the same extreme-decile
-# rule to the Chen-Zimmermann signals. Traits are measured in the holding month
-# and equal-weighted across stocks, whatever the predictor's own weighting.
+# the stocks. Traits are measured in the holding month and equal-weighted
+# across stocks, whatever the predictor's own weighting.
 
 rm(list = ls())
 
 source("0_Environment.R")
 source("helpers/trading_activity.R")
-
-trait_columns <- c("log_var", "log_vol", "log_dolvol", "si")
 
 cz_signal_path <- "../Data/Raw/CZSignals.parquet"
 mined_activity_path <- paste0(
@@ -29,24 +34,61 @@ mined_activity_path <- paste0(
 require_files(
   c("../Data/Processed/raw_dm_benchmarks.RDS",
     "../Data/Processed/matched_uncorr_pairs.RDS",
-    mined_activity_path, "../Data/Raw/crspm.RData", cz_signal_path),
+    "../Data/Processed/accounting_t2_pairs.RDS",
+    mined_activity_path, "../Data/Raw/crspm.RData", cz_signal_path,
+    "../Data/Raw/SignalDoc.csv"),
   "trading-activity"
 )
 
+mined_activity <- readRDS(mined_activity_path)
+setkey(mined_activity, signalid)
+# Every outcome 2a saved for the mined signals goes into the panel (an outcome
+# added to helpers/trading_activity.R appears after the next chapter-2 run).
+# S3d_TradingActivityTables.R chooses which of them to tabulate.
+outcomes <- intersect(names(trading_activity_outcomes), names(mined_activity))
+signed_outcomes <- outcomes[
+  vapply(trading_activity_outcomes[outcomes], function(x) x$signed, logical(1))
+]
+
 benchmark <- readRDS("../Data/Processed/raw_dm_benchmarks.RDS")
 matched_pairs <- readRDS("../Data/Processed/matched_uncorr_pairs.RDS")
-stopifnot(identical(
-  matched_pair_fingerprint(matched_pairs),
-  benchmark$metadata$matched$pair_fingerprint_sha256
-))
+broad_pairs <- readRDS("../Data/Processed/accounting_t2_pairs.RDS")
+broad_uncorr_pairs <- apply_uncorrelated_screen(broad_pairs)
+stopifnot(
+  identical(
+    matched_pair_fingerprint(matched_pairs),
+    benchmark$metadata$matched$pair_fingerprint_sha256
+  ),
+  identical(
+    accounting_t2_pair_fingerprint(broad_pairs),
+    benchmark$metadata$accounting_t2$pair_fingerprint_sha256
+  ),
+  identical(
+    accounting_t2_pair_fingerprint(broad_uncorr_pairs),
+    benchmark$metadata$accounting_t2_uncorr$pair_fingerprint_sha256
+  )
+)
 
-# One row per predictor-month of the matched benchmark panel, so the trading
-# activity sample is a subset of the sample behind the return regressions.
-panel <- as.data.table(benchmark$matched)[
-  , .(pubname, eventDate, calendarDate, sampstart, sampend, pubdate)
-]
+# One row per predictor-month of each benchmark's return panel, so the trading
+# activity samples are subsets of the samples behind the return regressions.
+panel <- rbind(
+  as.data.table(benchmark$matched)[
+    !is.na(published_ret_unscaled) & !is.na(matched_uncorr_ret_unscaled),
+    .(benchmark = "matched", pubname, eventDate, calendarDate, sampstart,
+      sampend, pubdate)
+  ],
+  as.data.table(benchmark$accounting_t2_uncorr)[
+    !is.na(published_ret_scaled) & !is.na(dm_ret_scaled),
+    .(benchmark = "broad", pubname, eventDate, calendarDate, sampstart,
+      sampend, pubdate)
+  ]
+)
 panel[, yyyymm := yearmon_to_yyyymm(calendarDate)]
 pubnames <- sort(unique(panel$pubname))
+discrete_pubnames <- fread("../Data/Raw/SignalDoc.csv")[
+  Cat.Form == "discrete", Acronym
+]
+panel[, discrete := pubname %in% discrete_pubnames]
 
 # Published predictors -------------------------------------------------------
 # Signals observed in month t form the portfolio held in month t + 1.
@@ -66,10 +108,11 @@ crsp_signals <- as.data.table(readRDS("../Data/Raw/crspm.RData"))[, .(
 # The mined signals pass the common gate of at least minNumStocks / 2 stocks in
 # each leg in every in-sample month (apply_common_gates). Published signals are
 # held to the same number month by month, which removes the months in which a
-# discrete or thinly covered signal puts a handful of stocks in a leg.
+# signal puts a handful of stocks in a leg.
 min_stocks_per_leg <- globalSettings$benchmark$gates$minNumStocks / 2
 
-published_activity <- rbindlist(lapply(pubnames, function(pubname) {
+pub_columns <- c(outcomes, "nstock_long", "nstock_short")
+published_activity <- function(pubname, discrete) {
   if (pubname %in% cz_signal_names) {
     x <- setDT(arrow::read_parquet(
       cz_signal_path, col_select = c("permno", "yyyymm", all_of(pubname))
@@ -86,45 +129,74 @@ published_activity <- rbindlist(lapply(pubnames, function(pubname) {
   out <- leg_trading_activity(
     traits[x, on = .(permno, yyyymm), nomatch = 0L],
     portnum = globalSettings$universe$portnum,
+    discrete = discrete,
     min_stocks_per_leg = min_stocks_per_leg
   )
-  out[, pubname := pubname]
-}))
+  out[, c("yyyymm", pub_columns), with = FALSE][, pubname := pubname]
+}
+
+pub_deciles <- rbindlist(lapply(pubnames, published_activity, discrete = FALSE))
+pub_categories <- rbind(
+  pub_deciles[!pubname %in% discrete_pubnames],
+  rbindlist(lapply(
+    intersect(pubnames, discrete_pubnames), published_activity, discrete = TRUE
+  ))
+)
 cat(
-  "Published predictors with decile legs:", uniqueN(published_activity$pubname),
-  "of", length(pubnames), "\n  without:",
-  paste(setdiff(pubnames, published_activity$pubname), collapse = ", "), "\n"
+  "Published predictors with both legs, of", length(pubnames), ":",
+  uniqueN(pub_deciles$pubname), "with deciles,",
+  uniqueN(pub_categories$pubname), "with categories for discrete signals\n"
 )
+setnames(pub_deciles, pub_columns, paste0(pub_columns, "_pub"))
+setnames(pub_categories, pub_columns, paste0(pub_columns, "_pubcat"))
 
-# Matched data-mined signals -------------------------------------------------
-# Average across each predictor's matched signals, as the return benchmark
-# does. A pair with sign = -1 trades the mined signal upside down, which swaps
-# its legs: that flips the short-minus-long short interest and leaves the
-# either-leg averages unchanged.
+# Data-mined benchmarks ------------------------------------------------------
+# Average across each predictor's mined signals, as the return benchmarks do.
+# A pair with sign = -1 trades the mined signal upside down, which swaps its
+# legs: that flips the outcomes that are a difference between the legs and
+# leaves the either-leg averages unchanged.
 
-mined_activity <- readRDS(mined_activity_path)[signalid %in% matched_pairs$matched_name]
-matched_activity <- merge(
-  matched_pairs[, .(pubname, signalid = as.integer(matched_name), sign)],
-  mined_activity,
-  by = "signalid",
-  allow.cartesian = TRUE
+benchmark_activity <- function(pairs, suffix) {
+  out <- rbindlist(lapply(split(pairs, by = "pubname"), function(p) {
+    x <- mined_activity[p, on = "signalid", nomatch = 0L]
+    for (column in signed_outcomes) {
+      set(x, j = column, value = x$sign * x[[column]])
+    }
+    x[, c(
+      lapply(.SD, function(v) mean(v, na.rm = TRUE)),
+      list(n_available = .N)
+    ), by = .(pubname, yyyymm), .SDcols = outcomes]
+  }))
+  setnames(
+    out, c(outcomes, "n_available"), paste0(c(outcomes, "n"), suffix)
+  )
+  out
+}
+broad_columns <- function(pairs) {
+  pairs[, .(pubname, signalid = as.integer(dmname), sign = orientation)]
+}
+
+matched_dm <- benchmark_activity(matched_pairs[, .(
+  pubname, signalid = as.integer(matched_name), sign
+)], "_dm")
+broad_dm <- merge(
+  benchmark_activity(broad_columns(broad_uncorr_pairs), "_dm"),
+  benchmark_activity(broad_columns(broad_pairs), "_dmall"),
+  by = c("pubname", "yyyymm"), all = TRUE
 )
-matched_activity[, si := sign * si]
-matched_activity <- matched_activity[, c(
-  lapply(.SD, function(v) mean(v, na.rm = TRUE)),
-  list(n_dm_available = .N)
-), by = .(pubname, yyyymm), .SDcols = trait_columns]
+dm_activity <- rbind(
+  cbind(benchmark = "matched", matched_dm),
+  cbind(benchmark = "broad", broad_dm),
+  fill = TRUE
+)
 
 # Panel ----------------------------------------------------------------------
 
-setnames(
-  published_activity,
-  c(trait_columns, "nstock_long", "nstock_short"),
-  c(paste0(trait_columns, "_pub"), "nstock_long_pub", "nstock_short_pub")
+panel <- merge(panel, pub_deciles, by = c("pubname", "yyyymm"), all.x = TRUE)
+panel <- merge(panel, pub_categories, by = c("pubname", "yyyymm"), all.x = TRUE)
+panel <- merge(
+  panel, dm_activity, by = c("benchmark", "pubname", "yyyymm"), all.x = TRUE
 )
-setnames(matched_activity, trait_columns, paste0(trait_columns, "_dm"))
-panel <- merge(panel, published_activity, by = c("pubname", "yyyymm"), all.x = TRUE)
-panel <- merge(panel, matched_activity, by = c("pubname", "yyyymm"), all.x = TRUE)
 # Means over all-missing values are NaN.
 for (column in names(panel)) {
   if (is.double(panel[[column]])) {
@@ -132,27 +204,27 @@ for (column in names(panel)) {
   }
 }
 panel[, yyyymm := NULL]
-setorder(panel, pubname, calendarDate)
+setorder(panel, benchmark, pubname, calendarDate)
 
 saveRDS(
   list(
     metadata = list(
-      pair_fingerprint_sha256 = benchmark$metadata$matched$pair_fingerprint_sha256,
+      outcomes = outcomes,
+      pair_fingerprint_sha256 = benchmark$metadata[
+        c("matched", "accounting_t2", "accounting_t2_uncorr")
+      ] %>% lapply(function(x) x$pair_fingerprint_sha256),
       portnum = globalSettings$universe$portnum,
-      published_min_stocks_per_leg = min_stocks_per_leg,
-      definitions = c(
-        log_var = "log of the mean squared monthly return across stocks in either leg",
-        log_vol = "log of mean shares traded (CRSP native unit) across stocks in either leg",
-        log_dolvol = "log of mean shares traded times price across stocks in either leg",
-        si = "100 x (mean short interest ratio in the short leg minus the long leg)"
-      )
+      published_min_stocks_per_leg = min_stocks_per_leg
     ),
     panel = panel
   ),
   "../Data/Processed/trading_activity_panel.RDS"
 )
-cat(
-  "Wrote trading_activity_panel.RDS with", nrow(panel), "predictor-months;",
-  panel[!is.na(log_vol_pub) & !is.na(log_vol_dm), uniqueN(pubname)],
-  "predictors have both published and mined trading volume\n"
-)
+first_dm <- paste0(outcomes[1], "_dm")
+first_pub <- paste0(outcomes[1], c("_pub", "_pubcat"))
+print(panel[, .(
+  predictor_months = .N,
+  predictors = uniqueN(pubname),
+  with_deciles = uniqueN(pubname[!is.na(get(first_pub[1])) & !is.na(get(first_dm))]),
+  with_categories = uniqueN(pubname[!is.na(get(first_pub[2])) & !is.na(get(first_dm))])
+), by = benchmark])
