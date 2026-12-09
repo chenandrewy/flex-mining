@@ -18,8 +18,7 @@ required_files <- c(
   longshort_path(),
   # 2a's trading activity of the mined signals, and the inputs of 3f.
   sub(" LongShort.RData", " TradingActivity.RDS", longshort_path(), fixed = TRUE),
-  "../Data/Raw/crspm.RData",
-  "../Data/Raw/CZSignals.parquet",
+  "../Data/Processed/PublishedTradingActivity.RDS",
   "../Data/Raw/FamaFrenchFactors.RData",
   "../Data/Processed/ticker_Harvey2017JF.RDS"
 )

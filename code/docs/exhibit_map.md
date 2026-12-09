@@ -10,6 +10,7 @@ Run all commands from `code/`. `MAIN.R` runs the enabled stages as separate
 
 | Driver | Children | Purpose |
 | --- | --- | --- |
+| `2_DataMining.R` | `2a`, `2c`, `2d_PublishedTradingActivity.R` | Mined universes; `2a` also saves the mined signals' trading activity and `2d` the published predictors' (runs on its own in about 15 minutes). |
 | `3_Precompute.R` | `3a`, `3b`, `3c`, `3d_DMCorrelationsPCA.R`, `3e_DMSpanPCA.R`, `3f_PrepTradingActivity.R` | Build reusable caches. The two PCA scripts run in separate processes; `3f` assembles the trading-activity panel and runs last. |
 | `S2_ResearchVsDataMining.R` | `S2a`, `S2b`, `S2c_DMCorrelationsPCATables.R`, `S2d`, `S2e` | Introduction and Section 2. |
 | `S3_Learning.R` | `S3a`, `S3b`, `S3c`, `S3d` | Section 3 return regressions (`S3a`, `S3b`) and trading-activity regressions (`S3c`, `S3d`). |
@@ -27,7 +28,7 @@ Run all commands from `code/`. `MAIN.R` runs the enabled stages as separate
 | Table 2 | `theme_ez_decay.tex` | `S2d_EZThemes.R` |
 | Figure 2, panels A–D | `Fig2a_FactorAdj.pdf`, `Fig2b_PubSampleLimits.pdf`, `Fig2c_MatchedExclCorr.pdf`, `Fig2d_AltMining.pdf` | `S2e_Fig2Plots.R` |
 | Section 3 regressions | `Table_MPStyleRegsNoTimeFE.tex`, `Table_MPStyleRegsTimeFE.tex` | `S3b_MPStyleDecayTables.R` |
-| Trading-activity regressions (not yet placed in the paper) | `Table_TradingActivityPanels.tex`: one panel per outcome chosen at the top of `S3d`; columns academic, data mining, uncorrelated data mining, academic minus uncorrelated data mining. Alternatives: `Table_TradingActivity{,Broad}{,_Continuous,_Categories}.tex`: matched or broad (`\|t\|>2`, uncorrelated) benchmark; deciles for all predictors, continuous predictors only, or highest-vs-lowest value for discrete predictors | `S3d_TradingActivityTables.R` |
+| Trading-activity regressions (not yet placed in the paper) | `Table_TradingActivityPanels.tex`: one panel per outcome chosen at the top of `S3d`; columns academic, data mining, uncorrelated data mining, academic minus uncorrelated data mining. Alternatives: `Table_TradingActivity{,Broad}{,_Continuous,_Categories,_Original}.tex`: matched or broad (`\|t\|>2`, uncorrelated) benchmark; deciles for all predictors, continuous predictors only, highest-vs-lowest value for discrete predictors, or the original paper's filter and quantile | `S3d_TradingActivityTables.R` |
 | Section 4 journal ranking | `Table_FactorAdjusted_TimeVarying_DisciplineJournal_ff4_t2.tex` | `S4a_ByJournal.R` |
 | Section 4 renowned matches | `inspect-summary.tex` | `S4b_RenownedMatches.R` |
 

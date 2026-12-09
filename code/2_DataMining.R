@@ -17,3 +17,4 @@ source("helpers/driver.R")
 
 run_script("2a_CompustatToLongshort.R", "Chapter 2")
 run_script("2c_TickerToLongshort.R", "Chapter 2")
+run_script("2d_PublishedTradingActivity.R", "Chapter 2")

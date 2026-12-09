@@ -21,8 +21,8 @@ directory currently contains 27 files totaling 0.84 GB (0.78 GiB).
 `1_Download_and_Clean.R` also downloads `../Data/Raw/CZSignals.parquet` (1.8 GB):
 the Chen-Zimmermann firm-level signed signals (`permno`, `yyyymm`, one column
 per signal). `2a` reads its short
-interest column and `3f_PrepTradingActivity.R` reads one predictor column at a
-time.
+interest column and `2d_PublishedTradingActivity.R` reads one predictor column
+at a time.
 
 The two text-analysis CSVs are historical and have no live consumer. The
 retired text-analysis scripts and their tracked inputs were removed from the
@@ -76,10 +76,13 @@ from the same broad accounting `|t| > 2` selection as the raw benchmark.
 `2a_CompustatToLongshort.R` also writes `<dataVersion> TradingActivity.RDS`:
 the trading activity of the stocks in every mined signal's extreme portfolios,
 by signal and month, computed while the stocks are ranked.
-`3a_PrepDMBenchmarks.R` saves the matched-uncorrelated pair list as
-`matched_uncorr_pairs.RDS`. `3f_PrepTradingActivity.R` combines the two and
-adds the same measures for the published predictors. Sizes of these files are
-recorded on the first full run.
+`2d_PublishedTradingActivity.R` writes `PublishedTradingActivity.RDS` (10 MB):
+the same measures for the published predictors under three leg rules (deciles,
+categories for discrete signals, the original paper's filter and quantile),
+plus a validation table comparing each rebuilt portfolio with the original one.
+`3a_PrepDMBenchmarks.R` saves the pair lists `matched_uncorr_pairs.RDS` and
+`accounting_t2_pairs.RDS`. `3f_PrepTradingActivity.R` averages the mined
+signals into benchmarks and merges everything by predictor-month.
 
 `3a_PrepDMBenchmarks.R` owns the raw benchmark family, including the matched
 and matched-uncorrelated event-time panel stored in `raw_dm_benchmarks.RDS`.

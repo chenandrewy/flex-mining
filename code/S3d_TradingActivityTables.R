@@ -14,8 +14,9 @@
 #       Benchmark  "" (matched and uncorrelated) or "Broad" (|t| > 2 and
 #                  uncorrelated)
 #       LegRule    "" (deciles for every predictor), "_Continuous"
-#                  (continuous predictors only), or "_Categories"
-#                  (highest against lowest value for discrete predictors)
+#                  (continuous predictors only), "_Categories" (highest
+#                  against lowest value for discrete predictors), or
+#                  "_Original" (the original paper's filter and quantile)
 #
 # The layout follows S3b_MPStyleDecayTables.R.
 
@@ -37,8 +38,9 @@ panel_table <- tribble(
   "si",         FALSE
 )
 # Its sample: the broad benchmark with one of the published-leg rules
-# "broad_Deciles", "broad_Continuous", "broad_Categories" (see S3c).
-panel_table_sample <- "broad_Categories"
+# "broad_Deciles", "broad_Continuous", "broad_Categories", "broad_Original"
+# (see S3c).
+panel_table_sample <- "broad_Original"
 
 # The other tables: one column per outcome, in this order, each with its
 # default fixed effects (time_fe in trading_activity_outcomes).
@@ -194,7 +196,10 @@ benchmark_labels <- list(
   matched = list(file = "", dm = "Matched data-mined benchmark"),
   broad = list(file = "Broad", dm = "Data-mined benchmark ($|t|>2$, uncorrelated)")
 )
-leg_rule_files <- c(Deciles = "", Continuous = "_Continuous", Categories = "_Categories")
+leg_rule_files <- c(
+  Deciles = "", Continuous = "_Continuous", Categories = "_Categories",
+  Original = "_Original"
+)
 
 for (spec_name in names(cache$models)) {
   spec <- cache$metadata$specs[[spec_name]]

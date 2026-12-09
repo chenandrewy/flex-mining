@@ -28,10 +28,13 @@ activity <- readRDS(panel_path)
 #   Continuous  extreme deciles, continuous predictors only
 #   Categories  extreme deciles for continuous predictors, highest against
 #               lowest signal value for discrete ones
+#   Original    the original paper's stock filter and long-short quantile
+#               (see 2d_PublishedTradingActivity.R)
 leg_rules <- list(
-  Deciles = list(pub_suffix = "_pub", continuous_only = FALSE),
-  Continuous = list(pub_suffix = "_pub", continuous_only = TRUE),
-  Categories = list(pub_suffix = "_pubcat", continuous_only = FALSE)
+#  Deciles = list(pub_suffix = "_pub", continuous_only = FALSE),
+#  Continuous = list(pub_suffix = "_pub", continuous_only = TRUE),
+#  Categories = list(pub_suffix = "_pubcat", continuous_only = FALSE),
+  Original = list(pub_suffix = "_puborig", continuous_only = FALSE)
 )
 specs <- list()
 for (benchmark_name in c("matched", "broad")) {
