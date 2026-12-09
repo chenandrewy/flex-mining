@@ -35,16 +35,16 @@ Run on a 24-core / 62 GB machine. The comparison runs used an evenly spaced
 subset of 400 signals at `num_cores = 4`, sharing one `tmpAllDat.fst`, with
 outputs compared to a run of `e5947f0`'s 2a on the same subset.
 
-| Test                                                          | Result                                                                                                    |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| New 2a vs `e5947f0`, 400 signals                              | `TradingActivity` identical; returns equal up to 1.4e-13 (summation order); same rows, order, and columns |
-| Signal builder vs the dplyr code, all six signal forms        | Identical, on a fixture with short histories, missing values, and zero denominators                       |
-| Kill after 4 of 8 chunks, then resume (before no-delete)      | Resumed the 4 missing chunks; output identical to an uninterrupted run                                    |
-| Rerun with unchanged settings                                 | Reused all 8 chunks; output identical                                                                     |
-| Changed settings (300 signals), then back to 400              | Recomputed all chunks of the new run; back at 400, recomputed 6 and reused 2; identical to the fresh run  |
-| Truncated, foreign-run, and missing chunk files               | All treated as missing and recomputed                                                                     |
-| Full run, 29,315 signals, `num_cores = 10` (before no-delete) | 29.5 min, peak ~37 GB, no failed chunks; outputs feed 3a, 3f, S3c, S3d                                    |
-| Email tables (Tom, Dec 7): broad benchmark, Categories rule   | All 40 coefficients same sign, each within 0.3 of the email's SE; mined side within 0.16 SE               |
+| Test                                                             | Result                                                                                                    |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| New 2a vs `e5947f0`, 400 signals                                 | `TradingActivity` identical; returns equal up to 1.4e-13 (summation order); same rows, order, and columns |
+| Signal builder vs the dplyr code, all six signal forms           | Identical, on a fixture with short histories, missing values, and zero denominators                       |
+| Kill after 4 of 8 chunks, then resume (before no-delete)         | Resumed the 4 missing chunks; output identical to an uninterrupted run                                    |
+| Rerun with unchanged settings                                    | Reused all 8 chunks; output identical                                                                     |
+| Changed settings (300 signals), then back to 400                 | Recomputed all chunks of the new run; back at 400, recomputed 6 and reused 2; identical to the fresh run  |
+| Truncated, foreign-run, and missing chunk files                  | All treated as missing and recomputed                                                                     |
+| Full run, 29,315 signals, `num_cores = 10` (before no-delete)    | 29.5 min, peak ~37 GB, no failed chunks; outputs feed 3a, 3f, S3c, S3d                                    |
+| Earlier S3c tables (Dec 7 run): broad benchmark, Categories rule | All 40 coefficients same sign, each within 0.3 of those tables' SE; mined side within 0.16 SE             |
 
 Speed on 400 signals at 4 workers: signal loop 3.2 min (`e5947f0`), 2.3 min
 with chunking, 57 s with the data.table signal builder. Peak memory was about
