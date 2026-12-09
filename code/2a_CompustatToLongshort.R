@@ -9,11 +9,12 @@
 #          ../Data/Processed/<dataVersion> TradingActivity.RDS (trading activity
 #          of the stocks in each signal's extreme portfolios, by month)
 #          ../Data/tmpAllDat.fst and ../Data/make_many_ls.log (temporary/progress)
-#          ../Data/tmp2a_chunks/ (per-chunk results; deleted after the save)
+#          ../Data/tmp2a_chunks/ (per-chunk results, kept after the run and
+#          overwritten by the next one; never deleted, see run_chunk)
 #
 # If the run stops during the signal loop (a crash, or a failed chunk), rerun
-# with globalSettings$compute$prep_data = FALSE: chunks already in
-# ../Data/tmp2a_chunks/ are kept and only the missing ones are computed.
+# with globalSettings$compute$prep_data = FALSE: chunks this run already saved
+# in ../Data/tmp2a_chunks/ are reused and only the others are computed.
 
 source("0_Environment.R")
 source("helpers/trading_activity.R")
@@ -286,32 +287,42 @@ make_one_ls = function(signal_cur, base){
   list(ret = ret, activity = activity)
 }
 
+# A chunk file from this run (same run_id), or NULL if the file is missing,
+# unreadable (a crash mid-write), or left by a run with other settings or data.
+read_chunk = function(chunk_id){
+  res = tryCatch(readRDS(chunk_path(chunk_id)), error = function(e) NULL)
+  if (!is.list(res) || !identical(res$run_id, run_id)) return(NULL)
+  res
+}
+
 # Long-short returns and trading activity of a chunk of signals, saved to
-# chunk_dir. A chunk already on disk is skipped, so a run that stops partway
-# resumes where it left off. Errors are returned, not thrown, so one failed
-# chunk does not stop the others.
+# chunk_dir. A chunk this run already saved is skipped, so a run that stops
+# partway resumes where it left off. Errors are returned, not thrown, so one
+# failed chunk does not stop the others.
+#
+# Chunk files are never deleted: a file from another run is overwritten in
+# place. Deleting a folder of freshly written files on the Dropbox mount left
+# stale online-only entries that blocked the next run (Dec 2026).
 run_chunk = function(chunk_id){
-  path = chunk_path(chunk_id)
-  if (file.exists(path)) return(list(chunk_id = chunk_id, error = NA_character_))
+  if (!is.null(read_chunk(chunk_id))) {
+    return(list(chunk_id = chunk_id, error = NA_character_, reused = TRUE))
+  }
   out = tryCatch({
     if (!exists('base_dat')) base_dat <<- load_base_columns()
     res = lapply(chunks[[chunk_id]], function(i) make_one_ls(signal_list[i, ], base_dat))
-    res = list(ret = rbindlist(lapply(res, `[[`, 'ret')),
+    res = list(run_id = run_id,
+               ret = rbindlist(lapply(res, `[[`, 'ret')),
                activity = rbindlist(lapply(res, `[[`, 'activity')))
-    # write then rename, so a crash never leaves a partial chunk file
-    saveRDS(res, paste0(path, '.tmp'), compress = FALSE)
-    file.rename(paste0(path, '.tmp'), path)
+    saveRDS(res, chunk_path(chunk_id))
     NA_character_
   }, error = function(e) conditionMessage(e))
 
-  ndone = length(list.files(chunk_dir, pattern = '^chunk_[0-9]+\\.rds$'))
   min_elapsed = as.numeric(Sys.time() - tic_loop, units = 'mins')
-  write(paste0(Sys.time(), ' chunk ', chunk_id,
+  write(paste0(Sys.time(), ' chunk ', chunk_id, ' of ', length(chunks),
                if (is.na(out)) ' done' else paste0(' FAILED: ', out),
-               ', ', ndone, ' of ', length(chunks), ' chunks on disk, ',
-               round(min_elapsed, 1), ' min elapsed'),
+               ', ', round(min_elapsed, 1), ' min elapsed'),
         '../Data/make_many_ls.log', append = TRUE)
-  list(chunk_id = chunk_id, error = out)
+  list(chunk_id = chunk_id, error = out, reused = FALSE)
 }
 
 tic = Sys.time()
@@ -598,8 +609,9 @@ toc - tic
 # end, because merging results one signal at a time in the master costs time
 # and memory that grow with the square of the number of signals. A run that
 # stops partway resumes from the chunks on disk when it is rerun with
-# prep_data = FALSE; any change to signal_list, port_list, user, or
-# tmpAllDat.fst starts the chunks over.
+# prep_data = FALSE. Each chunk file carries a run_id, a hash of signal_list,
+# port_list, user, and tmpAllDat.fst's modification time, so a chunk from a
+# run with other settings or data is recomputed rather than reused.
 
 print('Constructing long-short portfolios')
 print('Check ../Data/make_many_ls.log for progress')
@@ -610,19 +622,15 @@ chunks = split(seq_len(nrow(signal_list)),
                ceiling(seq_len(nrow(signal_list)) / chunk_size))
 chunk_path = function(chunk_id) paste0(chunk_dir, sprintf('chunk_%05d.rds', chunk_id))
 
-manifest = list(signal_list = signal_list, port_list = port_list, user = user,
-                chunk_size = chunk_size,
-                data_mtime = file.mtime('../Data/tmpAllDat.fst'))
-manifest_path = paste0(chunk_dir, 'manifest.rds')
-if (!file.exists(manifest_path) || !identical(readRDS(manifest_path), manifest)) {
-  unlink(chunk_dir, recursive = TRUE)
-  dir.create(chunk_dir)
-  saveRDS(manifest, manifest_path)
-}
-print(paste0(sum(file.exists(chunk_path(seq_along(chunks)))), ' of ',
-             length(chunks), ' chunks of ', chunk_size,
-             ' signals already on disk'))
-unlink('../Data/make_many_ls.log')
+run_id = rlang::hash(list(
+  signal_list = signal_list, port_list = port_list, user = user,
+  chunk_size = chunk_size, data_mtime = file.mtime('../Data/tmpAllDat.fst')
+))
+dir.create(chunk_dir, showWarnings = FALSE)
+# start a fresh log by overwriting it (no deletes on the Dropbox mount)
+write(paste0(Sys.time(), ' run ', run_id, ': ', length(chunks), ' chunks of ',
+             chunk_size, ' signals'),
+      '../Data/make_many_ls.log')
 
 tic_loop = Sys.time()
 
@@ -638,8 +646,9 @@ if (debugset$num_cores > 1){
   clusterExport(cl, c(
     'base_columns', 'load_base_columns', 'lag12_by_permno',
     'dataset_to_signal', 'legs_to_ls',
-    'make_one_ls', 'run_chunk', 'assign_extreme_legs', 'aggregate_legs',
-    'signal_list', 'port_list', 'chunks', 'chunk_dir', 'chunk_path', 'tic_loop'
+    'make_one_ls', 'read_chunk', 'run_chunk', 'assign_extreme_legs',
+    'aggregate_legs', 'signal_list', 'port_list', 'chunks', 'chunk_dir',
+    'chunk_path', 'run_id', 'tic_loop'
   ))
   status = clusterApplyLB(cl, seq_along(chunks), run_chunk)
   stopCluster(cl)
@@ -656,8 +665,14 @@ if (length(failed)) {
               vapply(failed, `[[`, '', 'error'), collapse = '\n'))
 }
 
+print(paste0(sum(vapply(status, `[[`, TRUE, 'reused')), ' of ', length(chunks),
+             ' chunks reused from an earlier attempt of this run'))
 print('Combining chunks')
-chunk_results = lapply(seq_along(chunks), function(k) readRDS(chunk_path(k)))
+chunk_results = lapply(seq_along(chunks), function(k) {
+  res = read_chunk(k)
+  if (is.null(res)) stop('chunk ', k, ' is missing or from another run')
+  res
+})
 ls_ret = rbindlist(lapply(chunk_results, `[[`, 'ret'))
 ls_activity = rbindlist(lapply(chunk_results, `[[`, 'activity'))
 rm(chunk_results)
@@ -689,9 +704,6 @@ saveRDS(stratdat, paste0('../Data/Processed/',
 saveRDS(ls_activity, paste0('../Data/Processed/',
                                     stratdat$name,
                                     ' TradingActivity.RDS'))
-
-# the outputs are saved, so the chunks are no longer needed for a resume
-unlink(chunk_dir, recursive = TRUE)
 
 toc = Sys.time()
 print(toc - tic)

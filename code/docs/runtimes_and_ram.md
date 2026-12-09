@@ -45,22 +45,29 @@ Measured at `num_cores = 4`.
 
 Signals run in chunks of 50 on a PSOCK cluster; each chunk's long-short returns
 and trading activity are saved to `../Data/tmp2a_chunks/` and combined once at
-the end, then saved (compressed `saveRDS`, single-threaded). The phase table
-below predates the December 2026 rewrite of the signal loop (chunked jobs and a
-data.table signal builder), which ran a 400-signal test about 3.3 times faster
-than the code it replaced; a full run has not been remeasured.
+the end, then saved (compressed `saveRDS`, single-threaded). Measured December
+2026 after the rewrite of the signal loop (chunked jobs and a data.table signal
+builder), with `num_cores = 10` on a 24-core / 62 GB machine: 29.5 min in total
+for 29,315 signals (data prep ~1.5 min, signal loop ~27 min, combine and save
+~2 min), peaking at ~37 GB for the whole process tree. The table below is the
+code before the rewrite.
 
 | Phase (before the rewrite)                         |                                                     Runtime (`num_cores = 4`) |
 | -------------------------------------------------- | ----------------------------------------------------------------------------: |
 | `foreach` dispatch over 29,315 signals (4 workers) | ~214 min. Per-1,000 pace starts ~10 min and improves to ~7.3 min as it warms. |
 | Straggler workers + combine + compressed `saveRDS` |                                                                       ~31 min |
 
-`../Data/make_many_ls.log` gets one line per finished chunk, with the number of
-chunks on disk, so it tracks completion. After the last chunk the master reads
-the chunks and does a single-threaded compressed save, rewriting
-`LongShort.RData` (~313 MB in this vintage); the log is quiet then, but `ps`
-shows the master busy on one core. If the run stops in the signal loop, rerun
-with `prep_data = FALSE` to resume from the chunks on disk.
+`../Data/make_many_ls.log` gets one line per finished chunk, so it tracks
+completion. After the last chunk the master reads the chunks and does a
+single-threaded compressed save, rewriting `LongShort.RData` (~300 MB in this
+vintage); the log is quiet then, but `ps` shows the master busy on one core.
+If the run stops in the signal loop, rerun with `prep_data = FALSE` to resume
+from the chunks on disk.
+
+The chunk files stay in `../Data/tmp2a_chunks/` after the run and are
+overwritten by the next one; 2a never deletes them. Deleting that folder of
+freshly written files from inside the container left stale online-only Dropbox
+entries ("Resource deadlock avoided") that blocked the next run.
 
 At `num_cores = 10`, `2a` runs in roughly half the time; see
 [Sizing parallelism](#sizing-parallelism).
