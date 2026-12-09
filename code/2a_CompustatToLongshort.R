@@ -142,85 +142,49 @@ derive_valid_denoms = function(comp0, keepnames) {
 }
 
 
-# function for turning xused into a signal
-dataset_to_signal = function(form, dt, v1, v2){
+# Value 12 rows earlier for the same permno, NA if that row belongs to another
+# permno (or does not exist). Rows must be sorted by permno and ret_yearm, so
+# 12 rows earlier is 12 months earlier, as in dplyr's group_by(permno) %>%
+# lag(x, 12) on sorted data.
+lag12_by_permno = function(x, permno) {
+  out = data.table::shift(x, 12)
+  out[is.na(data.table::shift(permno, 12)) | data.table::shift(permno, 12) != permno] = NA
+  out
+}
+
+# Turn one or two accounting variables into a signal.
+#
+#' @param form one of the signal forms below.
+#' @param permno,v1,v2 column vectors in tmpAllDat.fst row order (sorted by
+#'   permno and ret_yearm; load_base_columns checks this). v2 is ignored by the
+#'   one-variable forms.
+#' @return the signal, one value per row.
+dataset_to_signal = function(form, permno, v1, v2 = NULL){
 
   stopifnot("form must be one of ratio, ratioChange, ratioChangePct,
             levelChangePct, levelChangeScaled, levelsChangePct_Change, noise" =
               form %in% c('v1/v2', 'diff(v1/v2)', 'pdiff(v1/v2)',
                           'pdiff(v1)', 'diff(v1)/lag(v2)', 'pdiff(v1)-pdiff(v2)', 'noise'))
 
+  lag12 = function(x) lag12_by_permno(x, permno)
+  pct_change = function(x) { x_lag = lag12(x); 100*(x - x_lag)/x_lag }
+
   if (form == 'v1/v2'){
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(dt %>% pull(tmp))
-
+    v1/v2
   } else if (form == 'diff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = tmp - lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    ratio = v1/v2
+    ratio - lag12(ratio)
   } else if (form == 'pdiff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    pct_change(v1/v2)
   } else if (form == 'diff(v1)/lag(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = (tmp - lag(tmp, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        pull(tmp3)
-    )
-
+    (v1 - lag12(v1))/lag12(v2)
   } else if (form == 'pdiff(v1)-pdiff(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12),
-               tmp4 = 100*(tmp2 - lag(tmp2, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        mutate(tmp5 = tmp3 - tmp4) %>%
-        pull(tmp5)
-    )
-
-
+    pct_change(v1) - pct_change(v2)
   } else if (form == 'pdiff(v1)') {
-
-    dt[,'tmp'] = dt[, 'v1']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    pct_change(v1)
   } else if (form == 'noise'){
     # pure noise
-    return = runif(dim(xusedcurr)[1])
+    runif(length(permno))
   } # end if form
 
 } # end dataset_to_signal
@@ -238,6 +202,10 @@ base_columns = c('permno', 'ret_yearm', 'ret', 'me_monthly',
 load_base_columns = function() {
   base = setDT(fst::read_fst('../Data/tmpAllDat.fst', columns = base_columns))
   base[, ret_yearm := as.yearmon(ret_yearm)]
+  # dataset_to_signal lags by rows, which is lagging by months only if the
+  # rows are sorted by permno and month (the merge that writes the file sorts them)
+  stopifnot(!is.unsorted(base$permno),
+            base[, !is.unsorted(ret_yearm, strictly = TRUE), by = permno]$V1)
   base[]
 }
 
@@ -292,13 +260,12 @@ make_one_ls = function(signal_cur, base){
   vars = if (is.na(signal_cur$v2)) signal_cur$v1 else
     unique(c(signal_cur$v1, signal_cur$v2))
   xvars = fst::read_fst('../Data/tmpAllDat.fst', columns = vars)
-  smalldat = tibble(permno = base$permno, ret_yearm = base$ret_yearm,
-                    v1 = xvars[[signal_cur$v1]])
-  if (!is.na(signal_cur$v2)) smalldat$v2 = xvars[[signal_cur$v2]]
+  signal = dataset_to_signal(
+    form = signal_cur$signal_form, permno = base$permno,
+    v1 = xvars[[signal_cur$v1]],
+    v2 = if (!is.na(signal_cur$v2)) xvars[[signal_cur$v2]]
+  )
   rm(xvars)
-
-  signal = dataset_to_signal(form = signal_cur$signal_form, dt = smalldat)
-  rm(smalldat)
 
   # rank once: the legs serve every stock weight and the trading activity
   keep = !is.na(signal) & !is.na(base$ret) & is.finite(signal)
@@ -669,7 +636,8 @@ if (debugset$num_cores > 1){
     NULL
   })
   clusterExport(cl, c(
-    'base_columns', 'load_base_columns', 'dataset_to_signal', 'legs_to_ls',
+    'base_columns', 'load_base_columns', 'lag12_by_permno',
+    'dataset_to_signal', 'legs_to_ls',
     'make_one_ls', 'run_chunk', 'assign_extreme_legs', 'aggregate_legs',
     'signal_list', 'port_list', 'chunks', 'chunk_dir', 'chunk_path', 'tic_loop'
   ))

@@ -24,39 +24,43 @@ child-script boundaries.
 
 Measured at `num_cores = 4`.
 
-| Current script                      |             Runtime | Notes                                                                                                                                                                                                                                                                                          |
-| ----------------------------------- | ------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0_Environment.R`                   |             < 1 min | Definitions only; sourced separately by many scripts.                                                                                                                                                                                                                                          |
-| `1_Download_and_Clean.R`            |        not measured | Network-dependent; run only to refresh the data vintage.                                                                                                                                                                                                                                       |
-| **`2_DataMining.R`**                | needs remeasurement | Now owns only construction of the two mined universes; the prior total included matching and factor adjustment.                                                                                                                                                                                 |
-| ↳ `2a_CompustatToLongshort.R`       |         **~4h 05m** | See the phase breakdown below. Includes deriving valid-denominator metadata in memory (~2 min; formerly the standalone `1a_ValidDenoms.R`).                                                                                                                                                     |
-| ↳ `2c_TickerToLongshort.R`          |            ~1-2 min | Writes `ticker_Harvey2017JF.RDS`.                                                                                                                                                                                                                                                              |
-| **`3_Precompute.R`**                |        **~1h 35m** | Raw benchmark prep, DM summaries, factor adjustment, and the two correlation/PCA cache scripts. Measured September 2026 from output-file mtimes; `3e` was timed in a separate run after the others.                                                                                                                                                         |
-| ↳ `3a_PrepDMBenchmarks.R`           |          ~9 min 20 s | Four-worker measurement; owns raw accounting/ticker variants, the matched event-time panel, and compact matched-uncorrelated pairs.                                                                                                                                                             |
-| ↳ `3b_DataMiningSummary.R`          |             ~24 min |                                                                                                                                                                                                                                                                                                |
-| ↳ `3c_FactorAdjustedDMPrep.R`       |             ~2 min | Fits sample-specific CAPM/FF4 across 127 windows and writes the sample-specific factor-adjusted benchmark results.                                                                                                                                                                              |
-| ↳ `3d_DMCorrelationsPCA.R`          |            ~16 min | Pairwise correlations and the PCA table behind Table 1 panel (b).                                                                                                                                                                                                                              |
-| ↳ `3e_DMSpanPCA.R`                  |            ~43 min | Spanning analysis for the appendix plots; the heaviest step for memory (see below). Runs last in Chapter 3.                                                                                                                                                                                     |
-| Time-FE robustness appendix         |              ~3 min | Measured with its pinned inputs and caches already present. External-data pipeline, excluded from the historical baseline. Its raw CZ archive is about 2.3 GB and its Arrow signal-panel cache about 2.5 GB; acquisition and an absent detailed CRSP cache can require WRDS.                                                                                      |
-| **Sections S2-S4**                  |          **~2 min** | Main-text exhibit stages; each child is a fresh R process reading upstream caches. Section 3 estimates the main MP-style decay models in `S3a_MPStyleDecayModels.R` (writes `mp_style_decay_models.RDS`, ~31 MB), then `S3b_MPStyleDecayTables.R` renders them. `SA_Appendices.R` adds ~2 min.                                                                                            |
-| **`9_ExportDataToCsv.R`**           |              ~1 min | Reads chapter-2 caches; writes `../Data/Export`.                                                                                                                                                                                                                                               |
+| Current script                |             Runtime | Notes                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0_Environment.R`             |             < 1 min | Definitions only; sourced separately by many scripts.                                                                                                                                                                                                                                          |
+| `1_Download_and_Clean.R`      |        not measured | Network-dependent; run only to refresh the data vintage.                                                                                                                                                                                                                                       |
+| **`2_DataMining.R`**          | needs remeasurement | Now owns only construction of the two mined universes; the prior total included matching and factor adjustment.                                                                                                                                                                                |
+| ↳ `2a_CompustatToLongshort.R` |         **~4h 05m** | See the phase breakdown below. Includes deriving valid-denominator metadata in memory (~2 min; formerly the standalone `1a_ValidDenoms.R`).                                                                                                                                                    |
+| ↳ `2c_TickerToLongshort.R`    |            ~1-2 min | Writes `ticker_Harvey2017JF.RDS`.                                                                                                                                                                                                                                                              |
+| **`3_Precompute.R`**          |         **~1h 35m** | Raw benchmark prep, DM summaries, factor adjustment, and the two correlation/PCA cache scripts. Measured September 2026 from output-file mtimes; `3e` was timed in a separate run after the others.                                                                                            |
+| ↳ `3a_PrepDMBenchmarks.R`     |         ~9 min 20 s | Four-worker measurement; owns raw accounting/ticker variants, the matched event-time panel, and compact matched-uncorrelated pairs.                                                                                                                                                            |
+| ↳ `3b_DataMiningSummary.R`    |             ~24 min |                                                                                                                                                                                                                                                                                                |
+| ↳ `3c_FactorAdjustedDMPrep.R` |              ~2 min | Fits sample-specific CAPM/FF4 across 127 windows and writes the sample-specific factor-adjusted benchmark results.                                                                                                                                                                             |
+| ↳ `3d_DMCorrelationsPCA.R`    |             ~16 min | Pairwise correlations and the PCA table behind Table 1 panel (b).                                                                                                                                                                                                                              |
+| ↳ `3e_DMSpanPCA.R`            |             ~43 min | Spanning analysis for the appendix plots; the heaviest step for memory (see below). Runs last in Chapter 3.                                                                                                                                                                                    |
+| Time-FE robustness appendix   |              ~3 min | Measured with its pinned inputs and caches already present. External-data pipeline, excluded from the historical baseline. Its raw CZ archive is about 2.3 GB and its Arrow signal-panel cache about 2.5 GB; acquisition and an absent detailed CRSP cache can require WRDS.                   |
+| **Sections S2-S4**            |          **~2 min** | Main-text exhibit stages; each child is a fresh R process reading upstream caches. Section 3 estimates the main MP-style decay models in `S3a_MPStyleDecayModels.R` (writes `mp_style_decay_models.RDS`, ~31 MB), then `S3b_MPStyleDecayTables.R` renders them. `SA_Appendices.R` adds ~2 min. |
+| **`9_ExportDataToCsv.R`**     |              ~1 min | Reads chapter-2 caches; writes `../Data/Export`.                                                                                                                                                                                                                                               |
 
 ### Inside `2a_CompustatToLongshort.R`
 
-Single parallel `foreach` over 29,315 signals, then a single-threaded combine
-(`.combine = rbind`) and compressed `saveRDS`.
+Signals run in chunks of 50 on a PSOCK cluster; each chunk's long-short returns
+and trading activity are saved to `../Data/tmp2a_chunks/` and combined once at
+the end, then saved (compressed `saveRDS`, single-threaded). The phase table
+below predates the December 2026 rewrite of the signal loop (chunked jobs and a
+data.table signal builder), which ran a 400-signal test about 3.3 times faster
+than the code it replaced; a full run has not been remeasured.
 
-| Phase                                              |                                                     Runtime (`num_cores = 4`) |
+| Phase (before the rewrite)                         |                                                     Runtime (`num_cores = 4`) |
 | -------------------------------------------------- | ----------------------------------------------------------------------------: |
 | `foreach` dispatch over 29,315 signals (4 workers) | ~214 min. Per-1,000 pace starts ~10 min and improves to ~7.3 min as it warms. |
 | Straggler workers + combine + compressed `saveRDS` |                                                                       ~31 min |
 
-`2a` goes quiet twice without hanging. The progress counter in
-`../Data/make_many_ls.log` tracks dispatch, not completion, so once it reaches the
-last signal a few workers keep all cores near 100% for another 25-30 min finishing
-heavy signals assigned earlier; the log stops advancing but `ps` shows the workers
-busy. When they finish, the master does a single-threaded `rbind` and compressed
-save on roughly one core, rewriting `LongShort.RData` (~313 MB in this vintage).
+`../Data/make_many_ls.log` gets one line per finished chunk, with the number of
+chunks on disk, so it tracks completion. After the last chunk the master reads
+the chunks and does a single-threaded compressed save, rewriting
+`LongShort.RData` (~313 MB in this vintage); the log is quiet then, but `ps`
+shows the master busy on one core. If the run stops in the signal loop, rerun
+with `prep_data = FALSE` to resume from the chunks on disk.
 
 At `num_cores = 10`, `2a` runs in roughly half the time; see
 [Sizing parallelism](#sizing-parallelism).
@@ -99,10 +103,10 @@ separate copy.
 
 | Script                      | Parallel work                                      | Footprint                               | In `MAIN.R`? |
 | --------------------------- | -------------------------------------------------- | --------------------------------------- | ------------ |
-| `3e_DMSpanPCA.R` | 6× `make_DM_event_returns` + 1× `adj_R2_with_PPCA` | fork, shared panel (heaviest)       | precompute |
+| `3e_DMSpanPCA.R`            | 6× `make_DM_event_returns` + 1× `adj_R2_with_PPCA` | fork, shared panel (heaviest)           | precompute   |
 | `3a_PrepDMBenchmarks.R`     | 3× `make_DM_event_returns`                         | fork, shared panel                      | yes          |
 | `2a_CompustatToLongshort.R` | `foreach` over 29,315 signals                      | own PSOCK cluster, Compustat/CRSP panel | yes          |
-| `3d_DMCorrelationsPCA.R` | `parLapply` over correlation pairs          | own `makeCluster`                   | precompute |
+| `3d_DMCorrelationsPCA.R`    | `parLapply` over correlation pairs                 | own `makeCluster`                       | precompute   |
 
 On non-Unix systems the fork helpers fall back to a PSOCK cluster capped at two
 workers, each copying the panel, so the top-group scripts are far more
@@ -150,8 +154,8 @@ it runs).
   Chapter-3 parallel event-return section, is not by itself evidence of a hang;
   check the process with `ps` before stopping it. Workers near 100% CPU or a
   master using ~1 core mean it is working.
-- `../Data/make_many_ls.log` carries `2a`'s dispatch progress and ETA, but the
-  ETA reaches zero ~30 min before `2a` actually finishes (straggler + save).
+- `../Data/make_many_ls.log` logs each finished `2a` chunk; after the last
+  one, the combine and compressed save still take a while.
 - Main-text Sections S2-S4 can be run independently for paper iteration,
   provided their upstream caches exist; together they take only a few minutes.
   `SA_Appendices.R` reads the Chapter 3 spanning cache; the slow correlation/PCA
