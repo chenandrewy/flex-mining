@@ -9,6 +9,12 @@
 #          ../Data/Processed/<dataVersion> TradingActivity.RDS (trading activity
 #          of the stocks in each signal's extreme portfolios, by month)
 #          ../Data/tmpAllDat.fst and ../Data/make_many_ls.log (temporary/progress)
+#          ../Data/tmp2a_chunks/ (per-chunk results, kept after the run and
+#          overwritten by the next one; never deleted, see run_chunk)
+#
+# If the run stops during the signal loop (a crash, or a failed chunk), rerun
+# with globalSettings$compute$prep_data = FALSE: chunks this run already saved
+# in ../Data/tmp2a_chunks/ are reused and only the others are computed.
 
 source("0_Environment.R")
 source("helpers/trading_activity.R")
@@ -137,85 +143,49 @@ derive_valid_denoms = function(comp0, keepnames) {
 }
 
 
-# function for turning xused into a signal
-dataset_to_signal = function(form, dt, v1, v2){
+# Value 12 rows earlier for the same permno, NA if that row belongs to another
+# permno (or does not exist). Rows must be sorted by permno and ret_yearm, so
+# 12 rows earlier is 12 months earlier, as in dplyr's group_by(permno) %>%
+# lag(x, 12) on sorted data.
+lag12_by_permno = function(x, permno) {
+  out = data.table::shift(x, 12)
+  out[is.na(data.table::shift(permno, 12)) | data.table::shift(permno, 12) != permno] = NA
+  out
+}
+
+# Turn one or two accounting variables into a signal.
+#
+#' @param form one of the signal forms below.
+#' @param permno,v1,v2 column vectors in tmpAllDat.fst row order (sorted by
+#'   permno and ret_yearm; load_base_columns checks this). v2 is ignored by the
+#'   one-variable forms.
+#' @return the signal, one value per row.
+dataset_to_signal = function(form, permno, v1, v2 = NULL){
 
   stopifnot("form must be one of ratio, ratioChange, ratioChangePct,
             levelChangePct, levelChangeScaled, levelsChangePct_Change, noise" =
               form %in% c('v1/v2', 'diff(v1/v2)', 'pdiff(v1/v2)',
                           'pdiff(v1)', 'diff(v1)/lag(v2)', 'pdiff(v1)-pdiff(v2)', 'noise'))
 
+  lag12 = function(x) lag12_by_permno(x, permno)
+  pct_change = function(x) { x_lag = lag12(x); 100*(x - x_lag)/x_lag }
+
   if (form == 'v1/v2'){
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(dt %>% pull(tmp))
-
+    v1/v2
   } else if (form == 'diff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = tmp - lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    ratio = v1/v2
+    ratio - lag12(ratio)
   } else if (form == 'pdiff(v1/v2)') {
-
-    dt[,'tmp'] = dt[, 'v1']/dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    pct_change(v1/v2)
   } else if (form == 'diff(v1)/lag(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = (tmp - lag(tmp, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        pull(tmp3)
-    )
-
+    (v1 - lag12(v1))/lag12(v2)
   } else if (form == 'pdiff(v1)-pdiff(v2)') {
-    dt[,'tmp'] = dt[, 'v1']
-    dt[,'tmp2'] = dt[, 'v2']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp3 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12),
-               tmp4 = 100*(tmp2 - lag(tmp2, 12))/lag(tmp2, 12)) %>%
-        ungroup() %>%
-        mutate(tmp5 = tmp3 - tmp4) %>%
-        pull(tmp5)
-    )
-
-
+    pct_change(v1) - pct_change(v2)
   } else if (form == 'pdiff(v1)') {
-
-    dt[,'tmp'] = dt[, 'v1']
-    return(
-      dt %>%
-        arrange(permno, ret_yearm) %>%
-        group_by(permno) %>%
-        mutate(tmp2 = 100*(tmp - lag(tmp, 12))/lag(tmp, 12)) %>%
-        ungroup() %>%
-        pull(tmp2)
-    )
-
+    pct_change(v1)
   } else if (form == 'noise'){
     # pure noise
-    return = runif(dim(xusedcurr)[1])
+    runif(length(permno))
   } # end if form
 
 } # end dataset_to_signal
@@ -223,165 +193,137 @@ dataset_to_signal = function(form, dt, v1, v2){
 
 
 
-signal_to_ports = function(dt0, form, portnum, sweight, trim = NULL){
+# Columns of tmpAllDat.fst that every signal uses: identifiers, the holding-
+# month return and market equity, and the holding-month trading-activity traits.
+# Each worker reads them once (load_base_columns); a signal then reads only its
+# own one or two accounting variables.
+base_columns = c('permno', 'ret_yearm', 'ret', 'me_monthly',
+                 'yyyymm', 'var', 'vol', 'dolvol', 'shortint')
 
-  dt = dt0 %>% filter(!is.na(signal), !is.na(ret), is.finite(signal))
+load_base_columns = function() {
+  base = setDT(fst::read_fst('../Data/tmpAllDat.fst', columns = base_columns))
+  base[, ret_yearm := as.yearmon(ret_yearm)]
+  # dataset_to_signal lags by rows, which is lagging by months only if the
+  # rows are sorted by permno and month (the merge that writes the file sorts them)
+  stopifnot(!is.unsorted(base$permno),
+            base[, !is.unsorted(ret_yearm, strictly = TRUE), by = permno]$V1)
+  base[]
+}
 
-  if (form == 'ls_extremes'){
+# Long-short returns of one signal's extreme portfolios for one stock weight.
+#
+# legs: the stocks in the two extreme groups, with leg = 'long' or 'short'
+# (assign_extreme_legs() in helpers/trading_activity.R). The groups follow
+# LingLing Zheng's SAS code (email, 2023 01): proc rank with group output and
+# ties = min, see
+# https://blogs.sas.com/content/sgf/2019/07/19/how-the-rank-procedure-calculates-ranks-with-groups-and-ties/
+# Returns NULL if either leg is empty in every month.
+legs_to_ls = function(legs, sweight) {
 
-    # sweight is zero if data is missing
-    if (sweight == 'ew'){
-      dt$weight = !is.na(dt$ret)
-    } else if (sweight == 'vw'){
-      dt$weight = dt$me_monthly
-      dt$weight[is.na(dt$weight)] = 0
-    }
-
-    # Potential preprocessing of signal values
-    if (!is.na(trim)) {
-
-      dt = dt %>%
-        filter(signal >= quantile(dt$signal, trim, na.rm = TRUE),
-               signal <= quantile(dt$signal, 1-trim, na.rm = TRUE)
-        )
-    }
-
-    # # find breakpoints
-    # # based on email with LingLing Zheng 2023 01
-    # # she used proc rank with group output and ties = min
-    # # see https://blogs.sas.com/content/sgf/2019/07/19/how-the-rank-procedure-calculates-ranks-with-groups-and-ties/
-    dt = dt %>%
-      group_by(ret_yearm) %>%
-      mutate(
-        rank = rank(signal, ties.method = 'min')
-        , group = floor(rank*portnum / (n()+1)) + 1
-        , port = case_when(
-          group == 1 ~ 'short'
-          , group == portnum ~ 'long'
-        )
-      ) %>%
-      ungroup()
-
-    # find long-short return, rename date (only ret is still left)
-    dt = dt %>%
-      filter(!is.na(port)) %>%
-      group_by(ret_yearm, port) %>%
-      summarize(
-        ret = weighted.mean(ret,weight, na.rm=T)
-        , nstock = n()
-        , .groups = 'drop'
-      ) %>%
-      rename(yearm = ret_yearm)
-
-    # more error checking
-    if (dim(dt %>% filter(port == 'short'))[1] == 0){
-      print('No short portfolios, returning empty tibble')
-      return(tibble())
-    }
-    if (dim(dt %>% filter(port == 'long'))[1] == 0){
-      print('No long portfolios, returning empty tibble')
-      return(tibble())
-    }
-
-    # find long-short return
-    dt_ls = dt %>%
-      select(yearm, port, ret, nstock) %>%
-      pivot_wider(names_from = port, values_from = c(ret, nstock)) %>%
-      mutate(ret_ls = ret_long - ret_short) %>%
-      filter(!is.na(ret_ls)) %>%
-      transmute(yearm, ret = ret_ls, nstock_long, nstock_short)
-
-    return(dt_ls)
-
-  } # if form
-
-} # end signal_to_ports
-
-make_many_ls = function(){
-  ### make one portdat ===
-
-  # extract current settings
-  signal_cur = signal_list[signali,]
-
-  # import small dataset with return, me, xusedcurr, and add signal
-  if (is.na(signal_cur$v2) | signal_cur$v1 == signal_cur$v2) { # If only one variable needed to construct signal
-    smalldat = fst::read_fst('../Data/tmpAllDat.fst',
-                             columns = c('permno', 'ret_yearm', 'ret', 'me_monthly',
-                                         signal_cur$v1)) %>%
-      as_tibble()
-  } else {
-    smalldat = fst::read_fst('../Data/tmpAllDat.fst',
-                             columns = c('permno', 'ret_yearm', 'ret', 'me_monthly',
-                                         signal_cur$v1, signal_cur$v2)) %>%
-      as_tibble()
+  # sweight is zero if data is missing
+  if (sweight == 'ew'){
+    weight = !is.na(legs$ret)
+  } else if (sweight == 'vw'){
+    weight = legs$me_monthly
+    weight[is.na(weight)] = 0
   }
 
-  smalldat = smalldat %>% mutate(ret_yearm = as.yearmon(ret_yearm))
+  port = legs[, .(yearm = ret_yearm, leg, ret, weight = weight)][
+    , .(ret = weighted.mean(ret, weight, na.rm = TRUE), nstock = .N),
+    keyby = .(yearm, leg)]
 
-  # Unify column names for processing
-  if (is.na(signal_cur$v2)) {
-    colnames(smalldat) = c('permno', 'ret_yearm', 'ret', 'me_monthly', 'v1')
-  } else if (signal_cur$v1 == signal_cur$v2) {
-    colnames(smalldat) = c('permno', 'ret_yearm', 'ret', 'me_monthly', 'v1')
-    smalldat = smalldat %>% mutate(v2 = v1)
-  } else {
-    colnames(smalldat) = c('permno', 'ret_yearm', 'ret', 'me_monthly', 'v1', 'v2')
+  long = port[leg == 'long', .(yearm, ret_long = ret, nstock_long = nstock)]
+  short = port[leg == 'short', .(yearm, ret_short = ret, nstock_short = nstock)]
+  if (nrow(short) == 0){
+    print('No short portfolios, returning empty tibble')
+    return(NULL)
+  }
+  if (nrow(long) == 0){
+    print('No long portfolios, returning empty tibble')
+    return(NULL)
   }
 
-  # holding-month traits for the trading-activity measures
-  smalldat = bind_cols(
-    smalldat,
-    fst::read_fst('../Data/tmpAllDat.fst',
-                  columns = c('yyyymm', 'var', 'vol', 'dolvol', 'shortint'))
+  # months in which both legs have a return
+  ls = merge(long, short, by = 'yearm')[, ret := ret_long - ret_short][!is.na(ret)]
+  ls[, .(yearm, ret, nstock_long, nstock_short)]
+}
+
+# Long-short returns and trading activity of one signal.
+#
+#' @param signal_cur one row of signal_list.
+#' @param base the columns in base_columns, in tmpAllDat.fst row order (sorted
+#'   by permno and ret_yearm, which dataset_to_signal relies on).
+#' @return list(ret, activity): ret has yearm, ret, nstock_long, nstock_short,
+#'   portid, signalid; activity is leg_trading_activity()'s output plus signalid.
+make_one_ls = function(signal_cur, base){
+
+  # the signal's own accounting variables, named v1 (and v2)
+  vars = if (is.na(signal_cur$v2)) signal_cur$v1 else
+    unique(c(signal_cur$v1, signal_cur$v2))
+  xvars = fst::read_fst('../Data/tmpAllDat.fst', columns = vars)
+  signal = dataset_to_signal(
+    form = signal_cur$signal_form, permno = base$permno,
+    v1 = xvars[[signal_cur$v1]],
+    v2 = if (!is.na(signal_cur$v2)) xvars[[signal_cur$v2]]
   )
+  rm(xvars)
 
-  tic = Sys.time() #
-  smalldat$signal = dataset_to_signal(form = signal_cur$signal_form,
-                                      dt = smalldat) # makes a signal
-  toc = Sys.time() #
-  print('signal done')
-  print(toc - tic) #
+  # rank once: the legs serve every stock weight and the trading activity
+  keep = !is.na(signal) & !is.na(base$ret) & is.finite(signal)
+  legs = base[keep]
+  set(legs, j = 'signal', value = signal[keep])
+  legs = assign_extreme_legs(legs, portnum = port_list$portnum[1])
 
+  ret = rbindlist(lapply(seq_len(nrow(port_list)), function(porti) {
+    out = legs_to_ls(legs, sweight = port_list$sweight[porti])
+    if (!is.null(out)) out[, portid := port_list$portid[porti]]
+    out
+  }))
+  if (nrow(ret) > 0) ret[, signalid := signal_cur$signalid]
 
-  tic = Sys.time() #
-  # assign to portfolios
-  portdat = tibble()
-  for (porti in 1:dim(port_list)[1]){
-    tempport = signal_to_ports(dt0 = smalldat,
-                               form = port_list[porti,]$longshort_form,
-                               portnum = port_list[porti,]$portnum,
-                               sweight = port_list[porti,]$sweight,
-                               trim = port_list[porti,]$trim)
-    tempport = tempport %>% mutate(portid = porti)
-    portdat = rbind(portdat, tempport)
+  activity = aggregate_legs(legs)
+  activity[, signalid := signal_cur$signalid]
+
+  list(ret = ret, activity = activity)
+}
+
+# A chunk file from this run (same run_id), or NULL if the file is missing,
+# unreadable (a crash mid-write), or left by a run with other settings or data.
+read_chunk = function(chunk_id){
+  res = tryCatch(readRDS(chunk_path(chunk_id)), error = function(e) NULL)
+  if (!is.list(res) || !identical(res$run_id, run_id)) return(NULL)
+  res
+}
+
+# Long-short returns and trading activity of a chunk of signals, saved to
+# chunk_dir. A chunk this run already saved is skipped, so a run that stops
+# partway resumes where it left off. Errors are returned, not thrown, so one
+# failed chunk does not stop the others.
+#
+# Chunk files are never deleted: a file from another run is overwritten in
+# place. Deleting a folder of freshly written files on the Dropbox mount left
+# stale online-only entries that blocked the next run (Dec 2026).
+run_chunk = function(chunk_id){
+  if (!is.null(read_chunk(chunk_id))) {
+    return(list(chunk_id = chunk_id, error = NA_character_, reused = TRUE))
   }
+  out = tryCatch({
+    if (!exists('base_dat')) base_dat <<- load_base_columns()
+    res = lapply(chunks[[chunk_id]], function(i) make_one_ls(signal_list[i, ], base_dat))
+    res = list(run_id = run_id,
+               ret = rbindlist(lapply(res, `[[`, 'ret')),
+               activity = rbindlist(lapply(res, `[[`, 'activity')))
+    saveRDS(res, chunk_path(chunk_id))
+    NA_character_
+  }, error = function(e) conditionMessage(e))
 
-  toc = Sys.time() #
-  print('ports done')
-  print(toc - tic)  #
-
-  # trading activity of the stocks in the extreme portfolios (same ranking)
-  activity = leg_trading_activity(as.data.table(smalldat),
-                                  portnum = port_list$portnum[1])
-  activity$signalid = signali
-
-  # Clean up and save
-  ls_dat = portdat %>% mutate(signalid = signali)
-
-  # feedback
-  print(paste0(
-    'signali = ', signali, ' of ', nrow(signal_list)
-    , ' | signalform = ', signal_cur$signal_form
-    , ' | v1 = ', signal_cur$v1
-    , ' | v2 = ', signal_cur$v2
-    #      , ' | Var(tstat) = ', round(var_tstat,2)
-  ))
-
-  ## end make one portdat ===
-
-  return(list(ret = ls_dat, activity = activity))
-
-} # make_many_ls
+  min_elapsed = as.numeric(Sys.time() - tic_loop, units = 'mins')
+  write(paste0(Sys.time(), ' chunk ', chunk_id, ' of ', length(chunks),
+               if (is.na(out)) ' done' else paste0(' FAILED: ', out),
+               ', ', round(min_elapsed, 1), ' min elapsed'),
+        '../Data/make_many_ls.log', append = TRUE)
+  list(chunk_id = chunk_id, error = out, reused = FALSE)
+}
 
 tic = Sys.time()
 
@@ -389,11 +331,9 @@ tic = Sys.time()
 # check Data/make_many_ls.log for progress
 
 # Setup  ----------------------------------------------------------------
-library(doParallel)
-env <- foreach:::.foreachGlobals # https://stackoverflow.com/questions/64519640/error-in-summary-connectionconnection-invalid-connection
-rm(list=ls(name=env), pos=env)
+library(parallel)
 
-threads_fst(1) # since fst is used inside foreach, might want to limit cpus, though this doesn't seem to help
+threads_fst(1) # workers also set this, since fst runs inside each of them
 
 ## Output settings ----
 user = list()
@@ -489,7 +429,9 @@ port_list = expand.grid(longshort_form = user$port$longshort_form,
   select(portid, everything())  
 
 # the trading-activity measures are defined for one ranking of the stocks
-stopifnot(length(user$port$portnum) == 1, is.na(user$port$trim))
+# legs_to_ls implements only the extreme-portfolio form, without trimming
+stopifnot(length(user$port$portnum) == 1, is.na(user$port$trim),
+          all(user$port$longshort_form == 'ls_extremes'))
 
 # sanity check
 n1 = varlist$x1 %>% length()
@@ -662,52 +604,80 @@ toc - tic
 # Sample Strategies -------------------------------------------------------
 
 ## Loop over signals -------------------------------------------------------
-# call make_many_ls (this is where the action is) 
+# Signals run in chunks on worker processes (make_one_ls is where the action
+# is). Each chunk's results are saved to chunk_dir and combined once at the
+# end, because merging results one signal at a time in the master costs time
+# and memory that grow with the square of the number of signals. A run that
+# stops partway resumes from the chunks on disk when it is rerun with
+# prep_data = FALSE. Each chunk file carries a run_id, a hash of signal_list,
+# port_list, user, and tmpAllDat.fst's modification time, so a chunk from a
+# run with other settings or data is recomputed rather than reused.
 
 print('Constructing long-short portfolios')
 print('Check ../Data/make_many_ls.log for progress')
 
+chunk_size = 50
+chunk_dir = '../Data/tmp2a_chunks/'
+chunks = split(seq_len(nrow(signal_list)),
+               ceiling(seq_len(nrow(signal_list)) / chunk_size))
+chunk_path = function(chunk_id) paste0(chunk_dir, sprintf('chunk_%05d.rds', chunk_id))
+
+run_id = rlang::hash(list(
+  signal_list = signal_list, port_list = port_list, user = user,
+  chunk_size = chunk_size, data_mtime = file.mtime('../Data/tmpAllDat.fst')
+))
+dir.create(chunk_dir, showWarnings = FALSE)
+# start a fresh log by overwriting it (no deletes on the Dropbox mount)
+write(paste0(Sys.time(), ' run ', run_id, ': ', length(chunks), ' chunks of ',
+             chunk_size, ' signals'),
+      '../Data/make_many_ls.log')
+
 tic_loop = Sys.time()
 
-# each signal returns its long-short returns and its trading activity
-combine_ls = function(a, b) list(ret = rbind(a$ret, b$ret),
-                                 activity = rbind(a$activity, b$activity))
-
 if (debugset$num_cores > 1){
-  setDTthreads(1)
-  cl <- makePSOCKcluster(debugset$num_cores)
-
-  registerDoParallel(cl)
-  file.remove('../Data/make_many_ls.log')
-  ls_dat_all = foreach(signali=1:nrow(signal_list), 
-                       .combine = combine_ls,
-                       .packages = c('tidyverse','zoo','data.table')) %dopar% {
-                         
-                         if (signali %% 100 == 0){
-                           min_elapsed = round(as.numeric(Sys.time() - tic_loop, units = 'mins'), 1)
-                           i_remain = nrow(signal_list) - signali
-                           log.text <- paste0(
-                             Sys.time()
-                             , " signali = ", signali
-                             , " of ", dim(signal_list)[1]
-                             , ",  min elapsed = ", round(as.numeric(Sys.time() - tic_loop, units = 'mins'), 1)
-                             , ",  min per 1000 signals = ", round(min_elapsed / signali *1000, 2) 
-                             , ",  min remain = ", round(min_elapsed / signali * i_remain, 1)
-                           )
-                           write.table(log.text, "../Data/make_many_ls.log", append = TRUE, row.names = FALSE, col.names = FALSE)
-                         }
-                         ls_dat = make_many_ls() # make strats
-                         
-                         
-                       } # end for signali
+  cl = makePSOCKcluster(debugset$num_cores)
+  clusterCall(cl, function(wd) setwd(wd), getwd())
+  clusterEvalQ(cl, {
+    suppressMessages({library(tidyverse); library(zoo); library(data.table)})
+    setDTthreads(1)
+    fst::threads_fst(1)
+    NULL
+  })
+  clusterExport(cl, c(
+    'base_columns', 'load_base_columns', 'lag12_by_permno',
+    'dataset_to_signal', 'legs_to_ls',
+    'make_one_ls', 'read_chunk', 'run_chunk', 'assign_extreme_legs',
+    'aggregate_legs', 'signal_list', 'port_list', 'chunks', 'chunk_dir',
+    'chunk_path', 'run_id', 'tic_loop'
+  ))
+  status = clusterApplyLB(cl, seq_along(chunks), run_chunk)
   stopCluster(cl)
-  setDTthreads()
 } else {
-  ls_dat_all = foreach(signali=1:nrow(signal_list), 
-                       .combine = combine_ls) %do% {
-                         ls_dat = make_many_ls()
-                       } # end for signali    
-} # if num_cores
+  status = lapply(seq_along(chunks), run_chunk)
+}
+
+failed = Filter(function(s) !is.na(s$error), status)
+if (length(failed)) {
+  stop(length(failed), ' of ', length(chunks), ' chunks failed (the others are ',
+       'saved in ', chunk_dir, '; fix the error and rerun with prep_data = FALSE ',
+       'to resume):\n',
+       paste0('  chunk ', vapply(failed, `[[`, 0L, 'chunk_id'), ': ',
+              vapply(failed, `[[`, '', 'error'), collapse = '\n'))
+}
+
+print(paste0(sum(vapply(status, `[[`, TRUE, 'reused')), ' of ', length(chunks),
+             ' chunks reused from an earlier attempt of this run'))
+print('Combining chunks')
+chunk_results = lapply(seq_along(chunks), function(k) {
+  res = read_chunk(k)
+  if (is.null(res)) stop('chunk ', k, ' is missing or from another run')
+  res
+})
+ls_ret = rbindlist(lapply(chunk_results, `[[`, 'ret'))
+ls_activity = rbindlist(lapply(chunk_results, `[[`, 'activity'))
+rm(chunk_results)
+gc()
+print(Sys.time() - tic_loop)
 
 
 
@@ -715,7 +685,7 @@ if (debugset$num_cores > 1){
 
 # compile all info into one list
 stratdat = list(
-  ret = ls_dat_all$ret
+  ret = as_tibble(ls_ret)
   , signal_list = signal_list
   , port_list = port_list
   , user = user
@@ -731,7 +701,7 @@ stopifnot(
 saveRDS(stratdat, paste0('../Data/Processed/',
                          stratdat$name, 
                          ' LongShort.RData'))
-saveRDS(ls_dat_all$activity, paste0('../Data/Processed/',
+saveRDS(ls_activity, paste0('../Data/Processed/',
                                     stratdat$name,
                                     ' TradingActivity.RDS'))
 

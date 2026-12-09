@@ -116,9 +116,9 @@ load_stock_traits <- function(crsp_path = "../Data/Raw/crspm.RData",
 # stocks in the two legs with a `leg` column ("long" or "short"). Stocks
 # without a finite signal or a holding-month return are in neither leg.
 
-# Extreme portfolios as the mined signals form them: the ranking rule of
-# signal_to_ports() in 2a_CompustatToLongshort.R (SAS proc rank with ties =
-# min), top group long and bottom group short. A discrete signal has too few
+# Extreme portfolios as the mined signals form them (2a_CompustatToLongshort.R
+# ranks its stocks with this function): SAS proc rank with ties = min, top
+# group long and bottom group short. A discrete signal has too few
 # distinct values for that rule, so its long leg is the stocks with the
 # month's highest signal value and its short leg those with the lowest.
 assign_extreme_legs <- function(dt, portnum = 10L, discrete = FALSE) {
